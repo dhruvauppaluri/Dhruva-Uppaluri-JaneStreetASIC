@@ -85,6 +85,8 @@ module tt_um_dhruvauppaluri_setl (
     wire [16*NL-1:0] crc_v;
     wire [16*NL-1:0] t_wdata_v;
     wire [6:0]  uo_int;
+    reg  [6:0]  uo_r;            // pin router (combinational, see "pins" below)
+    reg  [7:0]  uio_o, uio_e;
     // the chip's own outputs are read back one clock late: registering them
     // takes the pin router off the lane's critical path
     reg  [6:0]  uo_q;            // registered pins: uo is also read back into the lanes
@@ -280,8 +282,6 @@ module tt_um_dhruvauppaluri_setl (
     end
 
     // ------------------------------------------------------- pins
-    reg [6:0] uo_r;
-    reg [7:0] uio_o, uio_e;
     integer l, s;
     always @(*) begin
         uo_r = 7'd0; uio_o = 8'd0; uio_e = 8'd0;
