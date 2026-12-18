@@ -4,7 +4,7 @@
 
 | area | state |
 |---|---|
-| Architecture | one 8-lane core (2/4/8-slot barrel); lanes 0-3 with clock-rate bit engines and CRC to 32 bits; a 2 KB tape; lane links; see [SETL2.md](SETL2.md) |
+| Architecture | one 8-lane core (2/4/8-slot barrel); lanes 0-1 with clock-rate bit engines and CRC to 32 bits; a 2 KB tape; lane links; see [SETL2.md](SETL2.md) |
 | Executable spec | `tools/setl/model.py` extended (engines, tape, links, pages) |
 | Programs | + USB FS TX (15 records) / RX (11), 10BASE-T TX (23) / RX (11), I2C learner (59) and tape EEPROM target (58) |
 | Directed tests | 31/31 (`test_setl2.py` 8 new + SETL 1's 23), lockstep model on every clock including every engine register |

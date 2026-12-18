@@ -10,9 +10,9 @@ turned straight into the report tables.  Tests:
   id        chip ID and version registers
   regs      lane configuration registers write and read back
   mem       all 512 program words: two patterns written and read back, HOSTERR clear
-  fifo      16 bytes queued in a stopped lane's TX FIFO read back as level 16
+  fifo      8 bytes queued in a stopped lane's TX FIFO read back as level 8
   uart      lane 0 (UART TX on uo1) -> lane 1 (UART RX reading uo1 on chip) at
-            several baud rates, 16-byte bursts, no framing errors
+            several baud rates, 8-byte bursts, no framing errors
 """
 import json
 import sys
@@ -20,6 +20,7 @@ import sys
 ID, VERSION, HOSTERR = 0x82, 0x83, 0x86
 RUN, LEVEL, STATUS = 0x81, 0xC0, 0x88
 BAUDS = (9600, 115200, 1000000)
+TX_DEPTH = 8                             # lanes 0-1 (SETL 2): 8-deep TX FIFO
 
 
 def _pattern(i, k):
@@ -74,15 +75,15 @@ def _load_selftest(c, prog):
 def t_fifo(c, env, prog):
     sym = _load_selftest(c, prog)
     c.config_lane(0, start=sym["st_tx"], ta=99, outmap=["uo1"], outinit=1)
-    c.push(0, bytes(range(16)))
+    c.push(0, bytes(range(TX_DEPTH)))
     lvl = c.status(0)["tx"]
     # configuring a lane does not flush its FIFOs: send the bytes out (8 ticks/bit)
     c.config_lane(0, start=sym["st_tx"], ta=7, outmap=["uo1"], outinit=1)
     c.run(0b01)
-    env["sleep_us"](int(16 * 10 * 8 * 2 * 1e6 / env["clk_hz"]) + 100)
+    env["sleep_us"](int(TX_DEPTH * 10 * 8 * 2 * 1e6 / env["clk_hz"]) + 100)
     left = c.status(0)["tx"]
     c.write_reg(RUN, 0)
-    return lvl == 16 and left == 0, {"tx_level": lvl, "left_after_drain": left}
+    return lvl == TX_DEPTH and left == 0, {"tx_level": lvl, "left_after_drain": left}
 
 
 def t_uart(c, env, prog):
@@ -95,7 +96,7 @@ def t_uart(c, env, prog):
         if not 8 <= bit <= 65535:
             rows.append({"baud": baud, "skipped": "bit = %d ticks out of range" % bit})
             continue
-        n = 4 if baud < 50000 else 16
+        n = 4 if baud < 50000 else TX_DEPTH
         data = bytes((0xA5 ^ (i * 29)) & 0xFF for i in range(n))
         c.write_reg(RUN, 0)
         c.config_lane(0, start=sym["st_tx"], ta=bit - 1, outmap=["uo1"], outinit=1)

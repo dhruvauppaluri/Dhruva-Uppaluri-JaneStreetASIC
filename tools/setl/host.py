@@ -118,7 +118,7 @@ class Setl:
             self.write_regs(0x10 * lane + isa.X_PTR_LO, [ptr & 0xFF, ptr >> 8], page=isa.PAGE_X)
 
     def config_crc32(self, lane, poly, init=0, residue=0, width=32):
-        """CRC of up to 32 bits (lanes 0-3): low halves on page 0, high halves on page 2."""
+        """CRC of up to 32 bits (lanes 0-1): low halves on page 0, high halves on page 2."""
         self.write_regs(isa.G_CRC + 8 * lane, [poly & 0xFF, (poly >> 8) & 0xFF, init & 0xFF,
                                                 (init >> 8) & 0xFF, residue & 0xFF, (residue >> 8) & 0xFF])
         self.write_regs(isa.X_CRCHI + 8 * lane, [(poly >> 16) & 0xFF, poly >> 24, (init >> 16) & 0xFF,
@@ -137,7 +137,7 @@ class Setl:
     # ---- lane configuration -------------------------------------------------
     def config_lane(self, lane, start, ta=0, tb=0, div=0, msb=False, outmap=(),
                     outinit=0xF, match=0, mask=0, ctrl=0):
-        """Lane 0-7 (lanes 4-7 are core B, on register page 1)."""
+        """Lane 0-7 (lanes 4-7 are on register page 1)."""
         page, lane = lane >> 2, lane & 3
         """outmap: up to 4 entries, each a pin name ('uo3', 'uio1') or a tuple
         (pin, 'od'|'pp'|'oe', invert) or None.  'oe' (uio pins only) is tri-state:

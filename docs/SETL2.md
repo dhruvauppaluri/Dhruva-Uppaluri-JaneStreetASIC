@@ -42,11 +42,11 @@ line coder*. What it has not built:
    record memory 512 x 64 (2 SRAM)      tape 2 KB (1 SRAM): frames, register
                 │                        maps, lookup tables, captures
    barrel: 2, 4 or 8 slots; a lane touches records and tape only in its own slot
-   ┌────────────┬────────────┬────────────┬────────────┐  ┌──────────────────┐
-   │ lane 0     │ lane 1     │ lane 2     │ lane 3     │  │ lanes 4-7 (light)│
-   │ +bit engine│ +bit engine│ +bit engine│ +bit engine│  │ state graph,     │
-   │ +CRC-32    │ +CRC-32    │ +CRC-32    │ +CRC-32    │  │ tape, links      │
-   └────────────┴────────────┴────────────┴────────────┘  └──────────────────┘
+   ┌────────────┬────────────┐  ┌──────────────────────────────────────────┐
+   │ lane 0     │ lane 1     │  │ lanes 2-7 (light)                        │
+   │ +bit engine│ +bit engine│  │ state graph, tape, links, 16-bit CRC,    │
+   │ +CRC-32    │ +CRC-32    │  │ 4-deep FIFOs                             │
+   └────────────┴────────────┘  └──────────────────────────────────────────┘
          links: any lane's RX FIFO can feed any lane's TX FIFO
                 │
    pin router (32 slots → 15 pins; push-pull, open-drain, tri-state, invert)

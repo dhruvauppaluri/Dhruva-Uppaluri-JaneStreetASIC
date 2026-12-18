@@ -243,7 +243,7 @@ tests run unchanged). SETL 2 adds the following. Rationale and results: [SETL2.m
   Records and tape are touched only in a lane's own slot, so the no-stall
   argument (and the formal proof) is unchanged.
 * **Full lanes 0-1** (NFULL = 2; lanes 2-3 are light): bit engine, CRC up to 32 bits, 8-deep TX and 16-deep RX FIFO.
-  **Light lanes 4-7**: state graph, tape and links, 16-bit CRC, 4-deep FIFOs.
+  **Light lanes 2-7**: state graph, tape and links, 16-bit CRC, 4-deep FIFOs.
 * `RUNALL` (page 2, 0xC0) starts or stops all eight lanes in one clock.
 
 ## Host pages
@@ -281,7 +281,7 @@ Lane *g* (0-7) at `0x10*g`:
 | E | CRCW | CRC width − 1 (reset 15) |
 | F | BE_STAT | [0] BRDY [1] BEND [2] synced [3] overrun / dropped `ser` [4] stuff error; write 1s to clear [4:3] |
 
-`0x80 + 8g`: POLY[31:16], INIT[31:16], RESIDUE[31:16], CRC[31:16] (lanes 0-3).
+`0x80 + 8g`: POLY[31:16], INIT[31:16], RESIDUE[31:16], CRC[31:16] (lanes 0-1).
 `0xC0` RUNALL, `0xC1` ID2 (0x52), `0xC2` events of all lanes, `0xC3` flags of
 all lanes, `0xC4` barrel mode.
 

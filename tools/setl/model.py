@@ -4,8 +4,8 @@ this file *is* the executable specification.
 
 SETL 2 runs eight lanes from one 512 x 64 record memory on the original
 deterministic barrel, now 2, 4 or 8 slots wide (a lane fetches a record only in
-its own slot, and the data is back before its next slot).  Lanes 0-3 are full
-lanes and lanes 4-7 light lanes (no bit engine).  New:
+its own slot, and the data is back before its next slot).  Lanes 0-1 are full
+lanes and lanes 2-7 light lanes (no bit engine).  New:
 
     * a *bit engine*: a programmable serializer/deserializer that runs at the
       full clock rate (NRZ / NRZI / Manchester, bit stuffing, CRC at bit rate,

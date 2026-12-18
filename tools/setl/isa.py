@@ -120,8 +120,8 @@ G_SR = 0x90          # +lane
 G_CNT = 0x94         # +lane
 G_PCHI = 0x98        # [3:0] pc[8] per lane
 G_LEVEL = 0xC0       # +2*lane: [4:0] TX level, [6] event, [7] overflow; +1: [4:0] RX level
-FIFO_DEPTH = 16      # RX FIFO depth of lanes 0-3 (lanes 4-7: 4)
-TX_DEPTH = 8         # TX FIFO depth of lanes 0-3 (lanes 4-7: 4)
+FIFO_DEPTH = 16      # RX FIFO depth of lanes 0-1 (lanes 2-7: 4)
+TX_DEPTH = 8         # TX FIFO depth of lanes 0-1 (lanes 2-7: 4)
 G_CRC = 0xA0         # +8*lane: POLY lo/hi, INIT lo/hi, RES lo/hi, CRC lo/hi (CRC is read/write)
 
 # `ld` with IMM[8] set is a special form (the SR load from IMM[7:0] is replaced):
