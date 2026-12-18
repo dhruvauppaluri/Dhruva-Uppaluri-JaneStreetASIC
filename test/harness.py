@@ -102,6 +102,9 @@ class Harness:
             m.uo_q = int(up.uo_q.value)
             m.uio_q = int(up.uio_q.value)
             m.oe_q = int(up.oe_q.value)
+            # the tape SRAM has no reset: in one simulator run it keeps what an
+            # earlier test left in it, so the model starts from its contents
+            self._sync_tape(core, m)
         muo, mout, moe = m.outputs()
         # uo[7] is host MISO (SPI shell, not modelled); compare only driven uio bits
         bad = ((muo ^ self.uo) & 0x7F) or moe != self.uio_oe or ((mout ^ self.uio_out) & moe)
@@ -141,6 +144,19 @@ class Harness:
         if int(up.hmem_gnt.value) and int(up.hmem_we.value):
             m.write_mem_byte(int(up.hmem_baddr.value), int(up.hmem_wbyte.value), int(up.hmem_page.value))
         m.step(ui, uio_in)
+
+    @staticmethod
+    def _sync_tape(core, m):
+        try:
+            ram = core.tape.ram
+        except AttributeError:
+            return                    # SRAM macro model: nothing to copy
+        tape = m.cores[0].tape
+        for w in range(len(tape) // 4):
+            v = ram[w].value
+            word = int(v) if v.is_resolvable else 0
+            for k in range(4):
+                tape[4 * w + k] = (word >> (8 * k)) & 0xFF
 
     # ------------------------------------------------------------ host SPI
     async def xfer(self, data):
