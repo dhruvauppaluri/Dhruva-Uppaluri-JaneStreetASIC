@@ -362,9 +362,11 @@ def usb_crc16(data):
     return c ^ 0xFFFF            # USB sends the complement
 
 
-async def usb_ls_capture(h, dp, dm, period, timeout=500000):
-    """Record one low-speed packet (J idle -> SOP ... EOP -> J) and decode it.
+async def usb_ls_capture(h, dp, dm, period, timeout=500000, j=(0, 1)):
+    """Record one packet (J idle -> SOP ... EOP -> J) and decode it.  Low speed
+    by default (J = D- high); pass j=(1, 0) for full speed (J = D+ high).
     Returns (packet bytes after SYNC, list of problems)."""
+    kst = (j[1], j[0])
     clk = h.dut.clk
     trace = []
     n = 0
@@ -376,7 +378,7 @@ async def usb_ls_capture(h, dp, dm, period, timeout=500000):
         uo = int(h.dut.uo_out.value)
         v = ((uo >> dp) & 1, (uo >> dm) & 1)
         if state == "idle":
-            if v == (1, 0):                     # J -> K: start of packet
+            if v == kst:                        # J -> K: start of packet
                 state = "pkt"
                 trace = [v]
         else:
@@ -384,7 +386,7 @@ async def usb_ls_capture(h, dp, dm, period, timeout=500000):
             if state == "pkt" and v == (0, 0):
                 state = "eop"
                 se0 = len(trace) - 1
-            elif state == "eop" and v == (0, 1):
+            elif state == "eop" and v == j:
                 j_at = len(trace) - 1
                 for _ in range(period):          # J must hold for one bit
                     await RisingEdge(clk)
@@ -400,11 +402,11 @@ async def usb_ls_capture(h, dp, dm, period, timeout=500000):
         problems.append(f"SE0 starts off the bit grid at {se0}")
     if abs((j_at - se0) - 2 * period) > 2:
         problems.append(f"SE0 lasted {j_at - se0} clocks, expected {2 * period}")
-    if any(trace[j] != (0, 1) for j in range(j_at, j_at + period)):
+    if any(trace[t] != j for t in range(j_at, j_at + period)):
         problems.append("J after SE0 did not hold for one bit")
     # NRZI decode and un-stuff
     nbits = se0 // period
-    prev = (0, 1)                                # J before SOP
+    prev = j                                     # J before SOP
     bits, ones = [], 0
     for k in range(nbits):
         s = trace[k * period + period // 2]
@@ -419,7 +421,7 @@ async def usb_ls_capture(h, dp, dm, period, timeout=500000):
         bits.append(b)
     if len(bits) % 8:
         problems.append(f"{len(bits)} data bits is not whole bytes")
-    by = [sum(bits[i + j] << j for j in range(8)) for i in range(0, len(bits) - 7, 8)]
+    by = [sum(bits[i + q] << q for q in range(8)) for i in range(0, len(bits) - 7, 8)]
     if not by or by[0] != 0x80:
         problems.append(f"bad SYNC {by[:1]}")
     return by[1:], problems
@@ -574,3 +576,50 @@ class SwdTarget:
                             self._drive(1)
                             mode = "idle"
             prev = swclk
+
+
+async def manchester_capture(h, pin, period, timeout=400000, quiet=None):
+    """IEEE 802.3 Manchester decoder (1 = low->high at mid-bit) on uo[pin].
+    Locks on the first edge (the mid-bit of the first bit: the line idles at
+    the first half's level), then requires a mid-bit transition every `period`
+    clocks, with each half-bit level held.  Ends after `quiet` clocks without
+    an edge.  Returns (bits, problems)."""
+    clk = h.dut.clk
+    quiet = quiet or 3 * period
+    lvl = lambda: (int(h.dut.uo_out.value) >> pin) & 1
+    n = 0
+    prev = lvl()
+    while True:                       # first edge
+        await RisingEdge(clk)
+        n += 1
+        assert n < timeout, "Manchester capture timeout"
+        v = lvl()
+        if v != prev:
+            break
+    trace = [prev, v]
+    still = 0
+    while still < quiet:
+        await RisingEdge(clk)
+        v = lvl()
+        still = still + 1 if v == trace[-1] else 0
+        trace.append(v)
+    bits, problems = [], []
+    k = 0
+    half = period // 2
+    while True:
+        m = 1 + k * period            # trace index where bit k's second half starts
+        if m + half > len(trace):
+            break
+        a, b = trace[m - 1], trace[m]
+        if a == b:
+            break                     # no mid-bit transition: end of frame
+        if any(trace[t] != a for t in range(max(m - half, 0), m)) or \
+           any(trace[t] != b for t in range(m, m + half)):
+            problems.append(f"bit {k}: a half-bit level did not hold")
+        bits.append(b)
+        k += 1
+    return bits, problems
+
+
+def bits_to_bytes(bits):
+    return [sum(bits[i + q] << q for q in range(8)) for i in range(0, len(bits) - 7, 8)]

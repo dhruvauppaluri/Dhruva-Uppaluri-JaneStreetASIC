@@ -2,7 +2,9 @@
  * Host interface: SPI target (mode 0, MSB first), oversampled in the core
  * clock domain.  SCK must be at most clk/16.
  *
- *   byte 0      : command  [7:6] 00 WREG, 01 RREG, 10 WMEM, 11 RMEM; [5] no auto-increment
+ *   byte 0      : command  [7:6] 00 WREG, 01 RREG, 10 WMEM, 11 RMEM; [5] no auto-increment;
+ *                 [1:0] page (registers: 0 core A, 1 core B, 2 extended;
+ *                 memory: 0/1 records of core A/B, 2/3 tape of core A/B)
  *   REG         : byte 1 = register address, then data bytes
  *   MEM         : byte 1 = addr[11:8], byte 2 = addr[7:0] (byte address,
  *                 word = addr[11:3], byte 0 = bits 63:56), then data bytes
@@ -25,6 +27,9 @@ module setl_host (
     // register port
     output reg         reg_we,
     output reg  [7:0]  reg_waddr,
+    output reg  [1:0]  reg_wpage,
+    output wire [1:0]  reg_rpage,
+    output reg  [1:0]  reg_cpage,
     output reg  [7:0]  reg_wdata,
     output wire [7:0]  reg_raddr,
     input  wire [7:0]  reg_rdata,
@@ -35,6 +40,7 @@ module setl_host (
     output reg         mem_req,
     output reg         mem_we,
     output reg  [11:0] mem_baddr,
+    output reg  [1:0]  mem_page,
     output reg  [7:0]  mem_wbyte,
     input  wire        mem_gnt,
     input  wire        mem_rvalid,
@@ -55,6 +61,7 @@ module setl_host (
     reg [11:0] addr;
     reg       pend_side;
     reg [7:0] side_addr;
+    reg [1:0] side_page;
     reg       rd_wait;      // waiting for memory read data
     reg [2:0] rd_byte;
 
@@ -67,6 +74,7 @@ module setl_host (
 
     assign miso = tx_sh[7];
     assign reg_raddr = (bidx == 2'd1) ? b : addr[7:0];
+    assign reg_rpage = cmd[1:0];
 
     wire [63:0] rsh = mem_rdata << (8 * rd_byte);
 
@@ -74,6 +82,7 @@ module setl_host (
         if (!rst_n) begin
             sck_d <= 1'b0; bitcnt <= 3'd0; rx_sh <= 7'd0; tx_sh <= 8'd0; resp <= 8'd0;
             bidx <= 2'd0; cmd <= 8'd0; addr <= 12'd0; pend_side <= 1'b0; side_addr <= 8'd0;
+            side_page <= 2'd0; reg_wpage <= 2'd0; reg_cpage <= 2'd0; mem_page <= 2'd0;
             reg_we <= 1'b0; reg_waddr <= 8'd0; reg_wdata <= 8'd0; reg_commit <= 1'b0; reg_caddr <= 8'd0;
             mem_req <= 1'b0; mem_we <= 1'b0; mem_baddr <= 12'd0; mem_wbyte <= 8'd0;
             rd_wait <= 1'b0; rd_byte <= 3'd0; mem_lost <= 1'b0; rd_late <= 1'b0;
@@ -97,7 +106,7 @@ module setl_host (
                     rx_sh <= b[6:0];
                     bitcnt <= bitcnt + 3'd1;
                     if (bitcnt == 3'd0 && pend_side) begin
-                        reg_commit <= 1'b1; reg_caddr <= side_addr; pend_side <= 1'b0;
+                        reg_commit <= 1'b1; reg_caddr <= side_addr; reg_cpage <= side_page; pend_side <= 1'b0;
                     end
                 end
                 if (byte_done) begin
@@ -107,7 +116,7 @@ module setl_host (
                         2'd1: begin
                             if (op[1] == 1'b0) begin           // register op: address byte
                                 if (op[0]) begin               // RREG: fetch first value
-                                    resp <= reg_rdata; pend_side <= reg_rside; side_addr <= b;
+                                    resp <= reg_rdata; pend_side <= reg_rside; side_addr <= b; side_page <= cmd[1:0];
                                     addr <= {4'd0, b + {7'd0, ~noinc}};
                                 end else
                                     addr <= {4'd0, b};
@@ -116,20 +125,20 @@ module setl_host (
                         end
                         default: begin
                             if (op == 2'b00) begin             // WREG data
-                                reg_we <= 1'b1; reg_waddr <= addr[7:0]; reg_wdata <= b;
+                                reg_we <= 1'b1; reg_waddr <= addr[7:0]; reg_wdata <= b; reg_wpage <= cmd[1:0];
                                 if (!noinc) addr <= addr + 12'd1;
                             end else if (op == 2'b01) begin    // RREG next value
-                                resp <= reg_rdata; pend_side <= reg_rside; side_addr <= addr[7:0];
+                                resp <= reg_rdata; pend_side <= reg_rside; side_addr <= addr[7:0]; side_page <= cmd[1:0];
                                 if (!noinc) addr <= addr + 12'd1;
                             end else if (op == 2'b10 && bidx == 2'd2) begin
                                 addr[7:0] <= b;                // WMEM address low
                             end else if (op == 2'b10) begin    // WMEM data
                                 if (mem_req && !mem_gnt) mem_lost <= 1'b1;
-                                mem_req <= 1'b1; mem_we <= 1'b1; mem_baddr <= addr; mem_wbyte <= b;
+                                mem_req <= 1'b1; mem_we <= 1'b1; mem_baddr <= addr; mem_wbyte <= b; mem_page <= cmd[1:0];
                                 addr <= addr + 12'd1;
                             end else begin                     // RMEM: addr low or next byte
                                 if (mem_req && !mem_gnt) mem_lost <= 1'b1;
-                                mem_req <= 1'b1; mem_we <= 1'b0; rd_wait <= 1'b1;
+                                mem_req <= 1'b1; mem_we <= 1'b0; rd_wait <= 1'b1; mem_page <= cmd[1:0];
                                 if (bidx == 2'd2) begin
                                     mem_baddr <= {addr[11:8], b}; rd_byte <= b[2:0];
                                     addr <= {addr[11:8], b} + 12'd1;

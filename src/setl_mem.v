@@ -10,7 +10,9 @@
  */
 `default_nettype none
 
-module setl_mem (
+module setl_mem #(
+    parameter BACKDOOR = 0
+) (
     input  wire        clk,
     input  wire        en,
     input  wire        we,
@@ -57,7 +59,7 @@ module setl_mem (
 `ifdef SETL_SIM_BACKDOOR
     // simulation only: the random co-simulation test loads programs here
     reg bd_load = 1'b0;
-    always @(posedge bd_load) $readmemh("backdoor.hex", ram);
+    always @(posedge bd_load) if (BACKDOOR) $readmemh("backdoor.hex", ram);
 `endif
     always @(posedge clk) begin
         if (en) begin

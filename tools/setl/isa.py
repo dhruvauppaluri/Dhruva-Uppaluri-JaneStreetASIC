@@ -63,12 +63,18 @@ for i in range(8):
 for i in range(7):
     PINS[f"uo{i}"] = 16 + i
 for i in range(4):
-    PINS[f"flag{i}"] = 24 + i
+    PINS[f"flag{i}"] = 24 + i     # flags of the four lanes of the lane's own core
+PINS["partner"] = 23              # flag of the partner lane in the other core (lane g ^ 4)
+PINS["brdy"] = 28                 # bit engine: TX holding register empty / RX byte ready
+PINS["bend"] = 29                 # bit engine: TX drained (line idle) / RX end of frame
 PINS["zero"] = 30
 PINS["one"] = 31
 
-NWORDS = 512
-NLANES = 4
+NWORDS = 512        # records per core
+NLANES = 4          # lanes per core
+NCORES = 2
+NLANES_ALL = NLANES * NCORES
+TAPE_BYTES = 2048   # tape (data memory) per core
 
 
 def pack(**kw) -> int:
@@ -123,8 +129,63 @@ LD_CRC_LO, LD_CRC_HI, LD_CRC_CLR, LD_ONES_CLR = 0x100, 0x101, 0x102, 0x103
 # also freeze the CRC register until the next `crc clr`, so sending it is harmless
 LD_CRC_NLO, LD_CRC_NHI = 0x104, 0x105
 
+# SETL 2 extended special ops (still `ld` with IMM[8] set; IMM[7:0] selects the op)
+LD_CRC_B2, LD_CRC_B3 = 0x106, 0x107          # SR <= CRC[23:16] | CRC[31:24]
+LD_CRC_NB2, LD_CRC_NB3 = 0x10E, 0x10F        # complemented, and freeze the CRC
+LD_TAPE_RD = 0x110    # SR <= tape[PTR] at the lane's next tick; PTR++
+LD_TAPE_WR = 0x111    # tape[PTR] <= SR (after this tick's shift); PTR++
+LD_PTR_SR = 0x112     # PTR <= {PBASE, SR}
+LD_PTR_CLR = 0x113    # PTR <= {PBASE, 0}
+LD_TAPE_LUT = 0x114   # SR <= tape[{LBASE, SR}] at the lane's next tick (PTR unchanged)
+LD_CNT_SR = 0x115     # CNT <= SR (data-dependent lengths)
+LD_SR_CNT = 0x116     # SR <= CNT
+LD_SER = 0x120        # bit engine TX holding register <= SR (CRC on)
+LD_SER_RAW = 0x121    # ... byte bypasses the CRC
+LD_SER_CLR = 0x122    # ... raw byte, and the CRC restarts from INIT at its start (PID, SFD)
+LD_SER_CRC = 0x123    # ... send the next CRC byte (taken when the byte starts)
+LD_SER_POP = 0x124    # holding register <= TX FIFO head (pop), CRC on
+LD_SER_POPRAW = 0x125
+LD_SER_POPCLR = 0x126
+LD_DES = 0x128        # SR <= RX byte (bit engine), clears BRDY
+LD_DES_PUSH = 0x129   # RX FIFO <= RX byte
+LD_DES_TAPE = 0x12A   # tape[PTR] <= RX byte; PTR++
+LD_BE_ON, LD_BE_OFF = 0x130, 0x131
+LD_STUFF_ON, LD_STUFF_OFF = 0x132, 0x133
+LD_BE_RX, LD_BE_TX = 0x134, 0x135
+
+# Host command byte: [7:6] op, [5] no auto-increment, [1:0] page
+PAGE_A, PAGE_B, PAGE_X = 0, 1, 2        # registers: core A, core B, extended
+MPAGE_REC_A, MPAGE_REC_B, MPAGE_TAPE_A, MPAGE_TAPE_B = 0, 1, 2, 3
+
+# Extended page (PAGE_X): lane g (0-7) at 0x10*g
+X_BE_CTRL = 0x0    # [0] EN [1] RX [3:2] code (0 NRZ, 1 NRZI, 2 Manchester) [4] STUFF
+                   # [5] DIFF (slot1 = ~slot0) [6] SE0 (TX EOP / RX EOP detect) [7] HUNT (RX sync)
+X_BE_CTRL2 = 0x1   # [1:0] clock: 0 NCO, 1 ext rising, 2 ext falling; [2] CLKOUT on slot1
+                   # [3] IDLE line level; [4] CRC bytes complemented
+X_BE_PER_LO, X_BE_PER_HI = 0x2, 0x3   # bit period - 1, in clocks
+X_BE_ISEL = 0x4    # RX data input (in_vec index); SE0 also reads ISEL+1
+X_BE_CSEL = 0x5    # external clock input
+X_BE_SYNC, X_BE_SMASK = 0x6, 0x7
+X_BE_CRCSKIP = 0x8  # RX: bytes after sync before the CRC window opens
+X_BE_IDLE = 0x9    # RX: end of frame after IDLE*16 clocks without an edge (0 = off)
+X_LINK = 0xA       # [3] enable [2:0] source lane: its RX FIFO feeds this lane's TX FIFO
+X_TAPE = 0xB       # [2:0] PBASE (pointer page) [6:4] LBASE (lookup table page)
+X_PTR_LO, X_PTR_HI = 0xC, 0xD
+X_CRCW = 0xE       # [4:0] CRC width - 1 (reset 15)
+X_BE_STAT = 0xF    # [0] BRDY [1] BEND [2] synced [3] overrun/drop [4] stuff error; write 1s clear [4:3]
+BE_EN, BE_RX, BE_STUFF, BE_DIFF, BE_SE0, BE_HUNT = 0x01, 0x02, 0x10, 0x20, 0x40, 0x80
+BE_NRZ, BE_NRZI, BE_MANCH = 0x00, 0x04, 0x08
+BE2_EXT_RISE, BE2_EXT_FALL, BE2_CLKOUT, BE2_IDLE1, BE2_CRCINV = 0x01, 0x02, 0x04, 0x08, 0x10
+X_CRCHI = 0x80     # +8*g: POLY[31:16], INIT[31:16], RES[31:16], CRC[31:16] (little-endian)
+X_RUNALL = 0xC0    # [3:0] core A run, [7:4] core B run, written in the same clock
+X_ID2 = 0xC1
+X_EVENTS = 0xC2    # [7:0] events of all lanes (read)
+X_FLAGS = 0xC3     # [7:0] flags of all lanes (read)
+X_MODE = 0xC4      # [0] core A 4-lane mode, [1] core B 4-lane mode
+
 CHIP_ID = 0x5E
-CHIP_VERSION = 0x01
+CHIP_VERSION = 0x02
+CHIP_ID2 = 0x52
 
 # OMAP byte: [4:0] pin (0-6 uo0-6, 8-15 uio0-7, else unmapped), [5] open-drain, [6] invert,
 # [7] tri-state (uio pins only): the slot drives the data, the lane's next slot

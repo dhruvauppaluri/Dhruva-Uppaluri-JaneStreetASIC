@@ -1,0 +1,24 @@
+; USB full-speed (12 Mb/s) packet transmitter on the bit engine.
+; The state graph only frames the packet; the engine does NRZI, bit stuffing,
+; the CRC-16 (sent complemented, LSB first), SE0-SE0-J end of packet, and the
+; D+/D- pair (DIFF), at 4 clocks per bit on the 48 MHz clock (BE_PER = 3).
+;   lane:   CTRL = CRC | run length 6 (USB ones), LSB first
+;           MATCH = 0x02, MASK = 0x03 (handshake PIDs: PID[1:0] = 10)
+;   engine: TX, NRZI, STUFF, DIFF, SE0, IDLE = 1 (J: D+ high), CRCINV
+;           slot 0 = D+, slot 1 = D-
+; The host queues a whole packet (PID, data...) in the TX FIFO, then raises
+; HFLAG; the program sends it, then waits for HFLAG to drop.
+.in brdy
+.lane usb_fs_tx
+idle:   wait hflag
+        ld 0x80                                     ; SYNC (KJKJKJKK)
+        ser raw
+        pop wait pin                                ; SR <- PID once SYNC is on the wire
+        ser clr                                     if match goto hs else dat
+dat:    wait pin                                    if txready goto more else crc1
+more:   ser pop                                     goto dat
+crc1:   ser crc
+        wait pin
+        ser crc
+hs:     in bend wait pin                            ; the engine sends SE0, SE0, J
+done:   wait !hflag                                 goto idle

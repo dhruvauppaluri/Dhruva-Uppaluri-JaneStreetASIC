@@ -17,7 +17,18 @@ Actions (performed once, on entry to the state):
     ones clr        reset the ones-run counter (after inserting a stuff bit)
     sw clr | ta=sw | tb=sw15   stopwatch: clear | TA <= SW | TB <= SW + SW/2
                     (SW counts lane ticks; use it to measure bit times on chip)
-    in PIN          input for pin conditions / shift-in (ui0-7, uio0-7, uo0-6, flag0-3, one, zero)
+    in PIN          input for pin conditions / shift-in (ui0-7, uio0-7, uo0-6, flag0-3,
+                    partner, brdy, bend, one, zero)
+  SETL 2 (each uses the `ld` slot, so at most one per state, and not with pop/push/ld):
+    ser | ser raw | ser clr | ser crc      bit engine holding register <= SR, tagged:
+                    data (CRC on) | raw | raw and the CRC restarts after it | next CRC byte
+    ser pop | ser popraw | ser popclr      the same, straight from the TX FIFO
+    des | des push | des tape              take the engine's RX byte into SR | RX FIFO | tape
+    tape rd | tape wr | tape lut           SR <= tape[PTR++] (next tick) | tape[PTR++] <= SR |
+                    SR <= tape[LBASE:SR] (next tick)
+    ptr sr | ptr clr                       PTR <= PBASE:SR | PBASE:00
+    cnt sr | sr cnt                        CNT <= SR | SR <= CNT
+    be on | be off | be rx | be tx | stuff on | stuff off      bit engine control
 
 Conditions: always timer cnt0 txready rxfull pin rise fall edge
             edge_or_timer match bit hflag crcok ones never, prefix "!" to invert.
@@ -130,6 +141,21 @@ def assemble(text, base=0):
     return image, symbols, "\n".join(listing)
 
 
+# SETL 2 special ops: (word, next word) -> IMM
+_SP2 = {
+    ("ser", ""): isa.LD_SER, ("ser", "raw"): isa.LD_SER_RAW, ("ser", "clr"): isa.LD_SER_CLR,
+    ("ser", "crc"): isa.LD_SER_CRC, ("ser", "pop"): isa.LD_SER_POP,
+    ("ser", "popraw"): isa.LD_SER_POPRAW, ("ser", "popclr"): isa.LD_SER_POPCLR,
+    ("des", ""): isa.LD_DES, ("des", "push"): isa.LD_DES_PUSH, ("des", "tape"): isa.LD_DES_TAPE,
+    ("tape", "rd"): isa.LD_TAPE_RD, ("tape", "wr"): isa.LD_TAPE_WR, ("tape", "lut"): isa.LD_TAPE_LUT,
+    ("ptr", "sr"): isa.LD_PTR_SR, ("ptr", "clr"): isa.LD_PTR_CLR,
+    ("cnt", "sr"): isa.LD_CNT_SR, ("sr", "cnt"): isa.LD_SR_CNT,
+    ("be", "on"): isa.LD_BE_ON, ("be", "off"): isa.LD_BE_OFF,
+    ("be", "rx"): isa.LD_BE_RX, ("be", "tx"): isa.LD_BE_TX,
+    ("stuff", "on"): isa.LD_STUFF_ON, ("stuff", "off"): isa.LD_STUFF_OFF,
+}
+
+
 def _target(tok, symbols, consts):
     if tok in symbols:
         return symbols[tok]
@@ -185,9 +211,22 @@ def _encode(toks, addr, symbols, pins, consts, din):
         elif tl == "crc":
             f["fifo"] = isa.FIFO_LDI
             sp = {"lo": isa.LD_CRC_LO, "hi": isa.LD_CRC_HI, "clr": isa.LD_CRC_CLR,
-                  "nlo": isa.LD_CRC_NLO, "nhi": isa.LD_CRC_NHI}[toks[i + 1]]
+                  "nlo": isa.LD_CRC_NLO, "nhi": isa.LD_CRC_NHI, "b2": isa.LD_CRC_B2,
+                  "b3": isa.LD_CRC_B3, "nb2": isa.LD_CRC_NB2, "nb3": isa.LD_CRC_NB3}[toks[i + 1]]
             set_imm(sp, "crc " + toks[i + 1])
             i += 1
+        elif tl in ("ser", "des", "tape", "ptr", "be", "stuff") or \
+                (tl in ("cnt", "sr") and i + 1 < len(toks) and toks[i + 1] in ("sr", "cnt")):
+            nxt = toks[i + 1] if i + 1 < len(toks) else ""
+            key = (tl, nxt)
+            if key in _SP2:
+                i += 1
+            elif (tl, "") in _SP2:
+                key = (tl, "")
+            else:
+                raise AsmError(f"unknown op {tl} {nxt}")
+            f["fifo"] = isa.FIFO_LDI
+            set_imm(_SP2[key], f"{key[0]} {key[1]}".strip())
         elif tl == "ones" and i + 1 < len(toks) and toks[i + 1] == "clr":
             f["fifo"] = isa.FIFO_LDI
             set_imm(isa.LD_ONES_CLR, "ones clr")

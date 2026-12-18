@@ -1,0 +1,33 @@
+; 10BASE-T frame transmitter on the bit engine.  The frame comes from the tape:
+; tape[0] = length N, tape[1..N] = destination ... payload.  The engine does the
+; Manchester coding (10 Mb/s: 4 clocks per bit at 40 MHz, BE_PER = 3), the
+; TD+/TD- pair (DIFF) and the CRC-32 frame check sequence (sent complemented,
+; LSB first).  The state graph sends the preamble and SFD and streams the tape.
+;   lane:   CTRL = CRC, LSB first; CRC-32: poly 0xEDB88320, init 0xFFFFFFFF, width 32
+;   engine: TX, Manchester, DIFF, CRCINV, IDLE = 0
+; The host writes the frame into the tape, then raises HFLAG.
+.in brdy
+.lane eth_tx
+idle:   wait hflag
+        cnt=7
+pre:    ld 0x55
+        ser raw dec
+        wait pin                                    if cnt0 goto sfd else pre
+sfd:    ld 0xD5
+        ser clr                                     ; the FCS covers the bytes after the SFD
+        ptr clr
+        tape rd                                     ; the frame length...
+        cnt sr                                      ; ...lands in SR on this tick
+body:   wait pin
+        tape rd dec
+        ser                                         if cnt0 goto fcs else body
+fcs:    wait pin
+        ser crc
+        wait pin
+        ser crc
+        wait pin
+        ser crc
+        wait pin
+        ser crc
+        in bend wait pin
+done:   wait !hflag                                 goto idle

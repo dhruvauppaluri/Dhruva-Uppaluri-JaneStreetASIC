@@ -85,12 +85,19 @@ class Harness:
                 self._cosim_step(up, ui, uio_in)
             self.cycle += 1
 
+    LANE_REGS = ("pc", "valid", "pending", "first", "timer", "cnt", "sr", "slot_val", "flag", "sw",
+                 "crc", "ones", "crc_hold", "run_bit", "ptr", "tload")
+    ENG_REGS = ("active", "ph", "S", "sc", "hv", "H", "line", "eopph", "D", "dc", "DH", "dhv",
+                "synced", "eop", "qc", "ovr", "serr")
+
     def _cosim_step(self, up, ui, uio_in):
         m = self.model
+        cores = [up.g_core[c].core for c in range(2)]
         if self.cycle == 0:
             # the RTL has seen one clock edge since reset release: align the
-            # model's free-running slot counter and input synchronisers
-            m.slot = int(up.slot.value)
+            # model's free-running slot counters and input synchronisers
+            for c in range(2):
+                m.cores[c].slot = int(cores[c].slot.value)
             m.s1 = int(up.s1.value)
             m.s2 = int(up.s2.value)
             m.uo_q = int(up.uo_q.value)
@@ -100,32 +107,41 @@ class Harness:
         # uo[7] is host MISO (SPI shell, not modelled); compare only driven uio bits
         bad = ((muo ^ self.uo) & 0x7F) or moe != self.uio_oe or ((mout ^ self.uio_out) & moe)
         # internal lane state is compared too: divergence is caught at its source
-        names = ("pc", "valid", "pending", "first", "timer", "cnt", "sr", "slot_val", "flag", "sw", "crc", "ones", "crc_hold", "run_bit")
         diff = []
         for i, L in enumerate(m.lanes):
-            rl = up.g_lane[i].lane
-            for n in names:
+            rl = cores[i >> 2].g_lane[i & 3].lane
+            for n in self.LANE_REGS:
                 rv = int(getattr(rl, n).value)
                 mv = int(getattr(L, n))
                 if rv != mv:
                     diff.append(f"lane{i}.{n} rtl={rv} model={mv}")
-        if int(up.slot.value) != m.slot:
-            diff.append(f"slot rtl={int(up.slot.value)} model={m.slot}")
+            if int(rl.be_ctrl.value) != L.be.ctrl:
+                diff.append(f"lane{i}.be_ctrl rtl={int(rl.be_ctrl.value)} model={L.be.ctrl}")
+            if L.be.en or int(rl.be_ctrl.value) & 1:
+                for n in self.ENG_REGS:
+                    rv = int(getattr(rl, "e_" + n).value)
+                    mv = int(getattr(L.be, n))
+                    if rv != mv:
+                        diff.append(f"lane{i}.e_{n} rtl={rv} model={mv}")
+        for c in range(2):
+            if int(cores[c].slot.value) != m.cores[c].slot:
+                diff.append(f"core{c}.slot rtl={int(cores[c].slot.value)} model={m.cores[c].slot}")
         if bad or diff:
             self.mismatches += 1
             if self.mismatches <= 5:
                 self.dut._log.error(
                     f"cycle {self.cycle}: uo rtl={self.uo:02x} model={muo:02x} "
                     f"uio_out rtl={self.uio_out:02x} model={mout:02x} "
-                    f"oe rtl={self.uio_oe:02x} model={moe:02x} {' '.join(diff)}")
+                    f"oe rtl={self.uio_oe:02x} model={moe:02x} {' '.join(diff[:12])}")
         if int(up.reg_we.value):
-            m.write_reg(int(up.reg_waddr.value), int(up.reg_wdata.value))
+            m.write_reg(int(up.reg_waddr.value), int(up.reg_wdata.value), int(up.reg_wpage.value))
         if int(up.reg_commit.value):
             ca = int(up.reg_caddr.value)
-            if ca < 0x40 and (ca & 0xF) == 0xF:
-                m.host_pop(ca >> 4)
+            cp = int(up.reg_cpage.value)
+            if cp < 2 and ca < 0x40 and (ca & 0xF) == 0xF:
+                m.host_pop(4 * cp + (ca >> 4))
         if int(up.hmem_gnt.value) and int(up.hmem_we.value):
-            m.write_mem_byte(int(up.hmem_baddr.value), int(up.hmem_wbyte.value))
+            m.write_mem_byte(int(up.hmem_baddr.value), int(up.hmem_wbyte.value), int(up.hmem_page.value))
         m.step(ui, uio_in)
 
     # ------------------------------------------------------------ host SPI
@@ -188,7 +204,7 @@ class AHost:
     def __init__(self, h):
         self.h = h
 
-    async def load_image(self, image, check=True):
+    async def load_image(self, image, check=True, core=0):
         """Same contract as Setl.load_image, including the lost-write check."""
         from setl import isa
         from setl.host import HostError
@@ -196,7 +212,7 @@ class AHost:
             e = await self.read_reg(isa.G_HOSTERR)
             if e:
                 await self.write_reg(isa.G_HOSTERR, e)
-        await self._call("load_image", image, check=False)
+        await self._call("load_image", image, check=False, core=core)
         if check:
             e = await self.read_reg(isa.G_HOSTERR)   # [2] = the last byte still waiting
             if e:

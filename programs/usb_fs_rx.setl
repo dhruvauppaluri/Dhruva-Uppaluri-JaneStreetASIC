@@ -1,0 +1,22 @@
+; USB full-speed packet receiver on the bit engine: DPLL clock recovery (a
+; hard resync on every edge), NRZI decoding, un-stuffing, SYNC hunt, CRC-16
+; from the byte after the PID (CRCSKIP = 1), and end of packet on SE0.
+;   lane:   CTRL = CRC | run length 6, LSB first; CRC poly 0xA001, init 0xFFFF,
+;           residue 0xB001
+;   engine: RX, NRZI, STUFF, SE0, HUNT, SYNC = 0x80, SMASK = 0xC0, CRCSKIP = 1,
+;           ISEL = D+ (ISEL+1 = D-), BE_PER = 3
+; Every byte after SYNC (PID, data, CRC) goes to the RX FIFO.  A bad CRC on a
+; packet longer than its PID raises the host event.  TA: ticks to wait after
+; end of packet before re-arming (longer than the EOP's J).
+.lane usb_fs_rx
+arm:    be on
+        cnt=1
+wt:     in brdy                                     if pin goto take else chk
+chk:    in bend                                     if pin goto fin else wt
+take:   des push dec                                goto wt
+fin:    in brdy                                     if pin goto last else crcq
+last:   des push dec
+crcq:                                               if cnt0 goto rearm else crcc
+crcc:                                               if crcok goto rearm else bad
+bad:    event
+rearm:  be off timer=TA wait timer                  goto arm    ; let the EOP's J settle

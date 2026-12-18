@@ -1,0 +1,21 @@
+; 10BASE-T frame receiver on the bit engine: Manchester decoding (edge-gated:
+; transitions in the first 3/4 of a bit are boundary transitions), SFD hunt,
+; CRC-32 check, end of frame when the line goes quiet.  The frame (with its FCS)
+; is written straight into the tape at PBASE:00 onwards, so frames far longer
+; than the FIFOs are captured at the full line rate.
+;   lane:   CTRL = CRC, LSB first; CRC-32 with residue 0xDEBB20E3
+;   engine: RX, Manchester, HUNT, SYNC = 0xD5, SMASK = 0xFF, IDLE = 1 (16 clocks), BE_PER = 3
+; The lane's PTR is the byte count when the frame ends; a bad FCS raises the
+; host event, a good one sets the lane flag.
+.lane eth_rx
+arm:    be on
+        ptr clr
+wt:     in brdy                                     if pin goto take else chk
+chk:    in bend                                     if pin goto fin else wt
+take:   des tape                                    goto wt
+fin:    in brdy                                     if pin goto last else crcc
+last:   des tape
+crcc:                                               if crcok goto good else bad
+good:   flag set                                    goto stop
+bad:    event
+stop:   wait never
