@@ -1,6 +1,6 @@
 """Constrained-random lockstep co-simulation (RTL only).
 
-Each seed builds random programs for all four lanes, a random configuration
+Each seed builds random programs for all eight lanes, a random configuration
 (barrel width, dividers, bit order, pin maps incl. open-drain and inversion,
 match/mask), drives random pin activity and random host traffic (FIFO pushes
 and pops, host flags, program rewrites while running, lane stop/restart), and
@@ -55,7 +55,7 @@ async def run_seed(dut, seed):
     host = AHost(h)
 
     image = {}
-    for lane in range(4):
+    for lane in range(8):
         base = lane * 32
         for a in range(REGION):
             image[base + a] = rand_record(rng, base)
@@ -64,20 +64,36 @@ async def run_seed(dut, seed):
         for a in range(isa.NWORDS):
             fh.write(f"{image.get(a, 0):016x}\n")
             h.model.mem[a] = image.get(a, 0)
-    dut.user_project.mem.bd_load.value = 1
+    dut.user_project.core.mem.bd_load.value = 1
     await ClockCycles(dut.clk, 1)
-    dut.user_project.mem.bd_load.value = 0
-    await host.set_mode4(rng.random() < 0.5)
-    for lane in range(4):
+    dut.user_project.core.mem.bd_load.value = 0
+    await host.set_lanes(rng.choice([2, 4, 8, 8]))
+    await host.write_tape(0, bytes(rng.randrange(256) for _ in range(256)))
+    for lane in range(8):
+        pg, l = lane >> 2, lane & 3
         cfg = [rng.randrange(256), (lane * 32 + rng.randrange(REGION)) & 0xFF, 0,
                rng.choice([0, 0, 0, 1, 2]),
                rng.randrange(12), 0, rng.randrange(12), 0,
                *[rand_omap(rng) for _ in range(4)],
                rng.randrange(16), rng.randrange(256), rng.randrange(256)]
-        await host.write_regs(lane * 16, cfg)
-        await host.write_regs(isa.G_CRC + 8 * lane, [rng.randrange(256) for _ in range(8)])
-        await host.push(lane, [rng.randrange(256) for _ in range(rng.randrange(5))])
+        await host.write_regs(l * 16, cfg, page=pg)
+        await host.write_regs(isa.G_CRC + 8 * l, [rng.randrange(256) for _ in range(8)], page=pg)
+        await host.push(lane, [rng.randrange(256) for _ in range(rng.randrange(4))])
+        # SETL 2: tape pages, links, CRC width and a random bit engine (often on)
+        await host.config_tape(lane, pbase=rng.randrange(2), lbase=rng.randrange(2),
+                               ptr=rng.randrange(512))
+        if rng.random() < 0.3:
+            await host.link(lane, rng.randrange(8))
+        if lane < isa.NFULL:
+            await host.xreg(lane, isa.X_CRCW, rng.choice([4, 7, 14, 15, 15, 31]))
+            await host.write_regs(isa.X_CRCHI + 8 * lane, [rng.randrange(256) for _ in range(8)], page=2)
+            await host.config_be(lane, rng.randrange(256) & ~(0 if rng.random() < 0.6 else 1),
+                                 ctrl2=rng.randrange(32), per=rng.choice([0, 1, 3, 4, 7, 12]),
+                                 isel=rng.randrange(32), csel=rng.randrange(32),
+                                 sync=rng.randrange(256), smask=rng.choice([0, 0x80, 0xC0, 0xFF]),
+                                 crcskip=rng.randrange(3), idle=rng.choice([0, 1, 2]))
     await host.write_reg(isa.G_HFLAG, rng.randrange(16))
+    await host.write_reg(isa.G_HFLAG, rng.randrange(16), page=1)
 
     async def pins():
         while True:
@@ -86,9 +102,9 @@ async def run_seed(dut, seed):
             h.ext = rng.randrange(256) | rng.randrange(256)  # bias towards released
 
     task = cocotb.start_soon(pins())
-    await host.run(0xF)
+    await host.run_all(0xFF)
     end = h.cycle + CYCLES
-    last_pc = [None] * 4
+    last_pc = [None] * 8
     while h.cycle < end:
         # coverage direction: a lane that has not changed state since the last
         # look is parked on a condition that may never come -- restart it,
@@ -100,31 +116,38 @@ async def run_seed(dut, seed):
         if stuck and rng.random() < 0.7:
             for i in stuck:
                 if rng.random() < 0.5:
-                    await host.write_regs(i * 16 + isa.R_START_LO, [i * 32 + rng.randrange(REGION), 0])
+                    await host.write_regs((i & 3) * 16 + isa.R_START_LO,
+                                          [i * 32 + rng.randrange(REGION), 0], page=i >> 2)
             mask = sum(1 << i for i in stuck)
-            await host.write_reg(isa.G_RUN, m.run & ~mask & 0xF)
-            await host.write_reg(isa.G_RUN, (m.run | mask) & 0xF)
+            await host.run_all(m.run & ~mask & 0xFF)
+            await host.run_all((m.run | mask) & 0xFF)
             h.model.cov["restarts"] = h.model.cov.get("restarts", 0) + len(stuck)
             continue
-        op = rng.choices(range(8), weights=[3, 2, 1, 2, 4, 1, 1, 4])[0]
-        lane = rng.randrange(4)
+        op = rng.choices(range(10), weights=[3, 2, 1, 2, 4, 1, 1, 4, 2, 2])[0]
+        lane = rng.randrange(8)
         if op == 0:
             await host.push(lane, [rng.randrange(256) for _ in range(rng.randrange(1, 3))])
         elif op == 1:
             await host.pop(lane, rng.randrange(1, 3))
         elif op == 2:
-            await host.write_reg(isa.G_HFLAG, rng.randrange(16))
+            await host.write_reg(isa.G_HFLAG, rng.randrange(16), page=rng.randrange(2))
         elif op == 3:
             a = lane * 32 + rng.randrange(REGION)
             await host.load_image({a: rand_record(rng, lane * 32)})
         elif op == 4:
-            await host.write_reg(isa.G_RUN, rng.randrange(16))
+            await host.run_all(rng.randrange(256))
         elif op == 5:
-            await host.write_reg(isa.G_STATUS + lane, 0xC0)
+            await host.write_reg(isa.G_STATUS + (lane & 3), 0xC0, page=lane >> 2)
         elif op == 6:
-            await host.read_regs(isa.G_STATUS, 4)
+            await host.read_regs(isa.G_STATUS, 4, page=lane >> 2)
             if rng.random() < 0.3:     # host rewrites a CRC register while lanes run
-                await host.write_reg(isa.G_CRC + 8 * lane + rng.randrange(8), rng.randrange(256))
+                await host.write_reg(isa.G_CRC + 8 * (lane & 3) + rng.randrange(8), rng.randrange(256),
+                                     page=lane >> 2)
+        elif op == 8:                  # host writes the tape while lanes use it
+            await host.write_tape(rng.randrange(512), [rng.randrange(256)])
+        elif op == 9:                  # engine control, link or pointer changes on the fly
+            r = rng.choice([isa.X_BE_CTRL, isa.X_LINK, isa.X_PTR_LO, isa.X_BE_STAT, isa.X_BE_PER_LO])
+            await host.xreg(lane, r, rng.randrange(256))
         else:
             await ClockCycles(dut.clk, rng.randrange(100, 1500))
     task.cancel()

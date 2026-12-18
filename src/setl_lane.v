@@ -7,10 +7,12 @@
  */
 `default_nettype none
 
+/* verilator lint_off UNUSEDPARAM */
 module setl_lane #(
     parameter IDX = 0,
     parameter FULL = 1          // 1: bit engine, CRC up to 32 bits, TX/RX FIFOs 8/16 deep
                                 // 0: light lane (state graph and tape only, 16-bit CRC, 4/4)
+/* verilator lint_on UNUSEDPARAM */
 ) (
     input  wire        clk,
     input  wire        rst_n,
@@ -441,6 +443,7 @@ module setl_lane #(
                      (~e_active ? e_hv : (e_ph == 16'd0));
     // derived from the bit period one clock late (registered: no adders on the bit path)
     reg  [15:0] mid, ign;
+    wire _unused_l = &{cfg_bectrl2[7:5], conds, 1'b0};
     wire tx_load   = (e_sc == 4'd0) & e_hv;
     wire tx_data   = (e_sc != 4'd0) | e_hv;
     // CRC byte for a CRC token: the low byte (reflected CRCs) or the top byte of
@@ -465,6 +468,7 @@ module setl_lane #(
     wire [16:0] per1    = {1'b0, cfg_per} + 17'd1;
     wire [18:0] ign3    = {1'b0, per1, 1'b0} + {2'b0, per1};
     wire [15:0] ign_n   = (ign3[18:2] == 17'd0) ? 16'd0 : ign3[17:2] - 16'd1;
+    wire _unused_i = &{ign3[1:0], 1'b0};
     always @(posedge clk or negedge rst_n)
         if (!rst_n) begin mid <= 16'd0; ign <= 16'd0; end
         else begin mid <= (cfg_per >> 1) + {15'd0, cfg_per[0]}; ign <= ign_n; end

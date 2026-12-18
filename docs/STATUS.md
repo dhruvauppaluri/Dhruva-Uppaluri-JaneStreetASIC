@@ -1,5 +1,18 @@
 # Status and plan (deadline 2027-01-18)
 
+## SETL 2 (branch `setl-x`)
+
+| area | state |
+|---|---|
+| Architecture | one 8-lane core (2/4/8-slot barrel); lanes 0-3 with clock-rate bit engines and CRC to 32 bits; a 2 KB tape; lane links; see [SETL2.md](SETL2.md) |
+| Executable spec | `tools/setl/model.py` extended (engines, tape, links, pages) |
+| Programs | + USB FS TX (15 records) / RX (11), 10BASE-T TX (23) / RX (11), I2C learner (59) and tape EEPROM target (58) |
+| Directed tests | `test_setl2.py`: 8 new tests, lockstep model on every clock including every engine register; SETL 1's directed tests and random co-simulation rerun on the new RTL |
+| Formal | UART TX proof passes on the new lane RTL; SPI, I2C and the whole-chip barrel proof (now also the tape port) rerun |
+| Synthesis | 42.2k cells, 632k µm² (Yosys, CMOS5L typical): ~66 % of the core area beside the three SRAMs; longest logic path 12.5 ns at the slow corner without wires (SETL 1: 16.7 ns) |
+| Physical | `src/config.json`: three 512x32 macros (records left column, tape right column), density 72 %. **Not yet run through the Tiny Tapeout flow.** Fallback if routing congests: `NFULL = 2` |
+
+
 ## Done
 
 | area | state |

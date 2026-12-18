@@ -1,9 +1,9 @@
 # Tiny Tapeout project information
 project:
-  title:        "SETL protocol emulator"      # Project title
+  title:        "SETL 2 protocol emulator"      # Project title
   author:       "Dhruva Uppaluri"      # Your name
   discord:      ""      # Your discord username, for communication and automatically assigning you a Tapeout role (optional)
-  description:  "Reprogrammable protocol emulator: 4 lanes run sparse state-transition programs from SRAM"
+  description:  "Protocol emulator: 8 lanes run state graphs from SRAM; clock-rate bit engines, a tape, lane links"
   language:     "Verilog" # other examples include SystemVerilog, Amaranth, VHDL, etc
   clock_hz:     48000000       # Clock frequency in Hz (or 0 if not applicable)
 

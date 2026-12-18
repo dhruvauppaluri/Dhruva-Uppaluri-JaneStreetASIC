@@ -1,4 +1,15 @@
-# SETL: a protocol emulator chip with no CPU
+# SETL 2: a protocol emulator chip with no CPU
+
+> **SETL 2** (this branch) runs eight lanes, gives four of them a clock-rate bit
+> engine, and adds a 2 KB tape and lane-to-lane links. New: **USB full speed
+> (12 Mb/s) TX and RX** from 15 + 11 records, **10BASE-T TX and RX** with the
+> CRC-32 FCS on chip, an I²C device the chip **learns and then becomes with no
+> host in the loop**, hostless protocol bridges, and **protocol identification**
+> by running competing receivers on one wire. 42k cells, about 66 % of the core
+> area beside the three SRAMs (SETL 1: 16k cells by the same count, about 26 %). Design, gap analysis and the honest list of what is still
+> unverified: [docs/SETL2.md](docs/SETL2.md). The text below describes SETL 1,
+> which SETL 2 contains unchanged on lanes 0-3.
+
 
 SETL (Sparse Event-Transition Lanes) is my entry to the Jane Street protocol emulator ASIC
 competition. It targets the IHP 130 nm process through Tiny Tapeout, in an 8×4 tile area.

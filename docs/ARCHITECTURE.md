@@ -228,3 +228,126 @@ tx_stop:  set 0=1 timer=TA wait timer                 if txready goto tx_start e
 
 That is four 64-bit words. The baud rate is the `TA` register, so the same program runs at
 any rate.
+
+---
+
+# SETL 2 additions
+
+Everything above still holds for lanes 0-3 on register page 0 (the 23 SETL 1
+tests run unchanged). SETL 2 adds the following. Rationale and results: [SETL2.md](SETL2.md).
+
+## Lanes and the barrel
+
+* **Eight lanes, one core.** The barrel is 2, 4 or 8 slots wide: `G_CTRL[1:0]`
+  (page 0) = `00` lanes 0-1, `01` lanes 0-3, `10` lanes 0-7. Tick = clk / N / (DIV+1).
+  Records and tape are touched only in a lane's own slot, so the no-stall
+  argument (and the formal proof) is unchanged.
+* **Full lanes 0-3**: bit engine, CRC up to 32 bits, 8-deep TX and 16-deep RX FIFO.
+  **Light lanes 4-7**: state graph, tape and links, 16-bit CRC, 4-deep FIFOs.
+* `RUNALL` (page 2, 0xC0) starts or stops all eight lanes in one clock.
+
+## Host pages
+
+The command byte's bits [1:0] select a page.
+
+| page | registers | memory |
+|---|---|---|
+| 0 | SETL 1 map, lanes 0-3 (and the globals) | records (byte address, as before) |
+| 1 | the same map for lanes 4-7 (RUN, HFLAG, STATUS, LEVEL, CRC... of lanes 4-7) | — |
+| 2 | SETL 2 registers, below | tape (byte address 0-2047) |
+
+Write-only now (the read mux would cost more than it is worth): CTRL, OMAP,
+OUTINIT, MATCH, MASK, POLY, INIT, RESIDUE, and the bit-engine configuration.
+START, DIV, TA, TB (including values learned on chip), the live CRC, FIFOs,
+levels and status still read back.
+
+### Page 2
+
+Lane *g* (0-7) at `0x10*g`:
+
+| r | name | |
+|---|---|---|
+| 0 | BE_CTRL | [0] EN [1] RX [3:2] code: 0 NRZ, 1 NRZI, 2 Manchester [4] STUFF [5] DIFF (slot 1 = ¬slot 0) [6] SE0 [7] HUNT (read back) |
+| 1 | BE_CTRL2 | [1:0] clock: 0 NCO, 1 external rising, 2 external falling; [2] CLKOUT on slot 1; [3] idle line level; [4] CRC bytes complemented |
+| 2,3 | BE_PER | bit period − 1, in clocks |
+| 4 | BE_ISEL | RX data input (an `in_vec` index; SE0 also reads ISEL+1) |
+| 5 | BE_CSEL | external clock input |
+| 6,7 | BE_SYNC, BE_SMASK | RX: the sync pattern that ends the hunt |
+| 8 | BE_CRCSKIP | RX: bytes after sync before the CRC window opens (USB: 1, the PID) |
+| 9 | BE_IDLE | RX: end of frame after IDLE×16 clocks without an edge (0 = off) |
+| A | LINK | [3] enable [2:0] source lane: its RX FIFO feeds this lane's TX FIFO |
+| B | TAPE | [2:0] PBASE (pointer page) [6:4] LBASE (lookup-table page) |
+| C,D | PTR | 11-bit tape pointer (read/write) |
+| E | CRCW | CRC width − 1 (reset 15) |
+| F | BE_STAT | [0] BRDY [1] BEND [2] synced [3] overrun / dropped `ser` [4] stuff error; write 1s to clear [4:3] |
+
+`0x80 + 8g`: POLY[31:16], INIT[31:16], RESIDUE[31:16], CRC[31:16] (lanes 0-3).
+`0xC0` RUNALL, `0xC1` ID2 (0x52), `0xC2` events of all lanes, `0xC3` flags of
+all lanes, `0xC4` barrel mode.
+
+## Inputs
+
+`in_vec` gains three per-lane entries: 23 = the flag of the partner lane (g ^ 4),
+28 = **brdy** (TX: holding register empty; RX: a byte is ready), 29 = **bend**
+(TX: drained, line idle; RX: end of frame). Flags 24-27 are those of the lane's
+own group of four.
+
+## New ops
+
+All use the `ld` slot with IMM[8] set (so one per state, and not with
+pop/push/ld); IMM[7:0] selects the op. Assembler syntax in `tools/setl/asm.py`.
+
+| op | IMM | effect |
+|---|---|---|
+| `crc b2`, `crc b3`, `crc nb2`, `crc nb3` | 0x106/07/0E/0F | SR ← CRC bytes 2, 3 (complemented forms freeze the CRC) |
+| `tape rd` | 0x110 | SR ← tape[PTR] at the lane's next tick; PTR++ |
+| `tape wr` | 0x111 | tape[PTR] ← SR (after this tick's shift); PTR++ |
+| `ptr sr`, `ptr clr` | 0x112/13 | PTR ← {PBASE, SR} / {PBASE, 0} |
+| `tape lut` | 0x114 | SR ← tape[{LBASE, SR}] at the next tick |
+| `cnt sr`, `sr cnt` | 0x115/16 | CNT ← SR / SR ← CNT |
+| `ser`, `ser raw`, `ser clr`, `ser crc` | 0x120-23 | engine holding register ← SR, tagged data / raw / raw-and-restart-CRC / next CRC byte |
+| `ser pop`, `ser popraw`, `ser popclr` | 0x124-26 | the same, straight from the TX FIFO |
+| `des`, `des push`, `des tape` | 0x128-2A | the engine's RX byte → SR / RX FIFO / tape[PTR++] |
+| `be on`, `be off`, `stuff on`, `stuff off`, `be rx`, `be tx` | 0x130-35 | engine control (a lane op wins over a host write in the same clock) |
+
+A tape read returns in the clock after the lane's slot, so it is always ready by
+the lane's next tick: the next state sees the byte in SR. A `ser` with the
+holding register full is dropped and sets BE_STAT[3].
+
+## Bit engine (lanes 0-3)
+
+Runs every clock, independently of the lane's ticks, while EN is set (held in
+reset while EN is clear). While it is on it owns the lane's CRC and run counter.
+
+**TX** (NCO): a byte in the holding register starts the line on the next clock.
+Each bit lasts PER+1 clocks. At each bit boundary the engine sends, in order of
+priority: the next end-of-packet phase (SE0, SE0, idle level, when SE0 is set), a
+stuff bit (when STUFF is set and the run counter has reached the run length),
+the next data bit, or nothing (the line goes to the idle level). Manchester (IEEE
+802.3: 1 = low→high) flips at mid-bit; PER+1 should be even. Slot 0 is the line;
+with DIFF slot 1 is its complement (both low in SE0); with CLKOUT slot 1 is a bit
+clock (high in the second half). Tags: data bytes go through the CRC; raw bytes
+don't; `clr` bytes are raw and restart the CRC from INIT; a `crc` token sends the
+next CRC byte (the low byte for reflected CRCs, the top byte of an 8/16/24/32-bit
+register for MSB-first CRCs), complemented with BE_CTRL2[4].
+
+**RX**: NRZ/NRZI: the first edge starts the receiver; it samples at mid-bit and
+resynchronises (PER/2) on every edge. Manchester: edges in the first 3/4 of a bit
+are boundary edges and are ignored; the next edge is a mid-bit edge and its
+direction is the bit. Stuff bits are removed (a wrong one sets BE_STAT[4]). With
+HUNT, bits go into a window until (window ^ SYNC) & SMASK = 0; then bytes are
+assembled, and the CRC restarts from INIT after CRCSKIP bytes. End of frame: SE0
+on ISEL and ISEL+1, or IDLE×16 clocks without an edge. External-clock mode
+samples ISEL on each selected edge of CSEL (TX shifts on them).
+
+## Links
+
+Each clock, lane *g* with LINK enabled takes one byte from its source's RX FIFO
+into its own TX FIFO if the source has one, *g* has room, and the host is not
+pushing *g* or popping the source in that clock. If several lanes name one
+source, the lowest-numbered gets it.
+
+## Pin router
+
+`OMAP[7]` + `OMAP[5]` (tri-state + open-drain bits together) = tri-state with
+slot 3 as the output enable (USB: D+ and D- on slots 0 and 1, enable on slot 3).

@@ -77,6 +77,7 @@ module setl_host (
     assign reg_rpage = cmd[1:0];
 
     wire [63:0] rsh = mem_rdata << (8 * rd_byte);
+    wire _unused_h = &{cmd[4:2], rsh[55:0], 1'b0};
 
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin

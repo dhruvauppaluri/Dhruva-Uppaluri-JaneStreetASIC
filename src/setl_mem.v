@@ -10,8 +10,10 @@
  */
 `default_nettype none
 
+/* verilator lint_off UNUSEDPARAM */
 module setl_mem #(
     parameter BACKDOOR = 0
+/* verilator lint_on UNUSEDPARAM */
 ) (
     input  wire        clk,
     input  wire        en,
