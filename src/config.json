@@ -13,7 +13,7 @@
 
   "//": "PL_TARGET_DENSITY_PCT - You can increase this if Global Placement fails with error GPL-0302.",
   "//": "Users have reported that values up to 80 worked well for them.",
-  "PL_TARGET_DENSITY_PCT": 38,
+  "PL_TARGET_DENSITY_PCT": 72,
 
   "//": "CLOCK_PERIOD - Increase this in case you are getting setup time violations.",
   "//": "The value is in nanoseconds, so 20ns == 50MHz.",
@@ -35,8 +35,11 @@
   "//": "which cannot be placed in the core: GRT-0010 'instance is not placed')",
   "EXTRA_EXCLUDED_CELLS": ["sg13cmos5l_IOPad*"],
 
-  "//": "================= SETL SRAM build (branch setl-sram) =================",
-  "//": "Two IHP 512x32 SRAM macros form the 512 x 64 record memory (SETL_IHP_SRAM).",
+  "//": "================= SETL 2 SRAM build =================",
+  "//": "Three IHP 512x32 SRAM macros: two form the 512 x 64 record memory, the third",
+  "//": "is the 2 KB tape (SETL_IHP_SRAM).  Records: left column; tape: right column,",
+  "//": "bottom, on the same 44.96 um stripe pitch (x = 3.36 + 28 * 44.96).",
+  "//": "Placement density 72 %: about 42k cells, ~66 % of the core area left by the macros.",
   "//": "Physical recipe after Ken Pettit's CMOS5L walkthrough (Apache-2.0): macros flush",
   "//": "left on the SRAM power-column grid, tile stripes on a 44.96 um pitch, and",
   "//": "Project.ExtendPowerStripes (librelane_plugin_setl_pdn.py) drawing the Metal4",
@@ -52,8 +55,9 @@
   "MACROS": {
     "RM_IHPSG13_1P_512x32_c2_bm_bist": {
       "instances": {
-        "mem.g_sram[0].sram": {"location": [3.36, 3.78], "orientation": "FS"},
-        "mem.g_sram[1].sram": {"location": [3.36, 340.2], "orientation": "N"}
+        "core.mem.g_sram[0].sram": {"location": [3.36, 3.78], "orientation": "FS"},
+        "core.mem.g_sram[1].sram": {"location": [3.36, 340.2], "orientation": "N"},
+        "core.tape.sram": {"location": [1262.24, 3.78], "orientation": "FS"}
       },
       "vh": ["dir::RM_IHPSG13_1P_512x32_c2_bm_bist.bb.v"],
       "gds": ["pdk_dir::libs.ref/sg13cmos5l_sram/gds/RM_IHPSG13_1P_512x32_c2_bm_bist.gds"],
@@ -67,10 +71,12 @@
     }
   },
   "PDN_MACRO_CONNECTIONS": [
-    "mem\\.g_sram\\\\?\\[0\\\\?\\]\\.sram VPWR VGND VDD! VSS!",
-    "mem\\.g_sram\\\\?\\[0\\\\?\\]\\.sram VPWR VGND VDDARRAY! VSS!",
-    "mem\\.g_sram\\\\?\\[1\\\\?\\]\\.sram VPWR VGND VDD! VSS!",
-    "mem\\.g_sram\\\\?\\[1\\\\?\\]\\.sram VPWR VGND VDDARRAY! VSS!"
+    "core\\.mem\\.g_sram\\\\?\\[0\\\\?\\]\\.sram VPWR VGND VDD! VSS!",
+    "core\\.mem\\.g_sram\\\\?\\[0\\\\?\\]\\.sram VPWR VGND VDDARRAY! VSS!",
+    "core\\.mem\\.g_sram\\\\?\\[1\\\\?\\]\\.sram VPWR VGND VDD! VSS!",
+    "core\\.mem\\.g_sram\\\\?\\[1\\\\?\\]\\.sram VPWR VGND VDDARRAY! VSS!",
+    "core\\.tape\\.sram VPWR VGND VDD! VSS!",
+    "core\\.tape\\.sram VPWR VGND VDDARRAY! VSS!"
   ],
   "PDN_CFG": "dir::pdn_cfg.tcl",
   "ERROR_ON_PDN_VIOLATIONS": 0,
@@ -82,7 +88,9 @@
   "FP_MACRO_VERTICAL_HALO": 3.0,
   "ROUTING_OBSTRUCTIONS": ["Metal2 3.36 3.78 420.0 192.5", "Metal2 3.36 342.8 420.0 531.54",
                            "Metal3 3.36 3.78 420.0 192.5", "Metal3 3.36 342.8 420.0 531.54",
-                           "Metal4 3.36 3.78 420.0 192.5", "Metal4 3.36 342.8 420.0 531.54"],
+                           "Metal4 3.36 3.78 420.0 192.5", "Metal4 3.36 342.8 420.0 531.54",
+                           "Metal2 1262.24 3.78 1678.88 192.5", "Metal3 1262.24 3.78 1678.88 192.5",
+                           "Metal4 1262.24 3.78 1678.88 192.5"],
   "DIODE_CELL": "sg13cmos5l_antennanp/A",
   "MAGIC_EXT_ABSTRACT_CELLS": ["RM_IHPSG13_.*"],
   "//": "Magic DRC flags the SRAM macro's internals (230k errors in CI). As in the stock",

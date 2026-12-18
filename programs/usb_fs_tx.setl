@@ -2,21 +2,26 @@
 ; The state graph only frames the packet; the engine does NRZI, bit stuffing,
 ; the CRC-16 (sent complemented, LSB first), SE0-SE0-J end of packet, and the
 ; D+/D- pair (DIFF), at 4 clocks per bit on the 48 MHz clock (BE_PER = 3).
+; Packets come from the tape at PBASE:00 -- tape[0] = N, then PID and N-1 data
+; bytes -- so descriptors can live on chip and need no host to be sent.
 ;   lane:   CTRL = CRC | run length 6 (USB ones), LSB first
-;           MATCH = 0x02, MASK = 0x03 (handshake PIDs: PID[1:0] = 10)
+;           MATCH = 0x02, MASK = 0x03 (handshake PIDs: PID[1:0] = 10, no CRC)
 ;   engine: TX, NRZI, STUFF, DIFF, SE0, IDLE = 1 (J: D+ high), CRCINV
 ;           slot 0 = D+, slot 1 = D-
-; The host queues a whole packet (PID, data...) in the TX FIFO, then raises
-; HFLAG; the program sends it, then waits for HFLAG to drop.
+; Raise HFLAG to send the packet; the program waits for HFLAG to drop.
 .in brdy
 .lane usb_fs_tx
 idle:   wait hflag
+        ptr clr
         ld 0x80                                     ; SYNC (KJKJKJKK)
         ser raw
-        pop wait pin                                ; SR <- PID once SYNC is on the wire
-        ser clr                                     if match goto hs else dat
-dat:    wait pin                                    if txready goto more else crc1
-more:   ser pop                                     goto dat
+        tape rd                                     ; N...
+        cnt sr                                      ; ...lands in SR on this tick
+        tape rd dec                                 ; PID
+        ser clr                                     if match goto hs else dat   ; the CRC starts after the PID
+dat:    wait pin                                    if cnt0 goto crc1 else more
+more:   tape rd dec
+        ser                                         goto dat
 crc1:   ser crc
         wait pin
         ser crc

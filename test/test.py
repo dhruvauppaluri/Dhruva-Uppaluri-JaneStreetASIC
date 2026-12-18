@@ -24,7 +24,7 @@ def prog(name):
 async def feed(host, lane, data):
     """Push bytes, never overfilling the 4-deep TX FIFO."""
     for b in data:
-        while (await host.status(lane))["tx"] == isa.FIFO_DEPTH:
+        while (await host.status(lane))["tx"] == isa.TX_DEPTH:
             pass
         await host.push(lane, [b])
 
@@ -635,7 +635,7 @@ async def feed_batch(host, lane, data):
     """Keep a TX FIFO topped up, several bytes per SPI transaction."""
     data = list(data)
     while data:
-        room = isa.FIFO_DEPTH - (await host.status(lane))["tx"]
+        room = isa.TX_DEPTH - (await host.status(lane))["tx"]
         if room:
             await host.push(lane, data[:room])
             del data[:room]

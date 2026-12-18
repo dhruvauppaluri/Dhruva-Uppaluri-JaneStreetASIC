@@ -92,12 +92,11 @@ class Harness:
 
     def _cosim_step(self, up, ui, uio_in):
         m = self.model
-        cores = [up.g_core[c].core for c in range(2)]
+        core = up.core
         if self.cycle == 0:
             # the RTL has seen one clock edge since reset release: align the
-            # model's free-running slot counters and input synchronisers
-            for c in range(2):
-                m.cores[c].slot = int(cores[c].slot.value)
+            # model's free-running slot counter and input synchronisers
+            m.cores[0].slot = int(core.slot.value)
             m.s1 = int(up.s1.value)
             m.s2 = int(up.s2.value)
             m.uo_q = int(up.uo_q.value)
@@ -109,7 +108,7 @@ class Harness:
         # internal lane state is compared too: divergence is caught at its source
         diff = []
         for i, L in enumerate(m.lanes):
-            rl = cores[i >> 2].g_lane[i & 3].lane
+            rl = core.g_lane[i].lane
             for n in self.LANE_REGS:
                 rv = int(getattr(rl, n).value)
                 mv = int(getattr(L, n))
@@ -123,9 +122,8 @@ class Harness:
                     mv = int(getattr(L.be, n))
                     if rv != mv:
                         diff.append(f"lane{i}.e_{n} rtl={rv} model={mv}")
-        for c in range(2):
-            if int(cores[c].slot.value) != m.cores[c].slot:
-                diff.append(f"core{c}.slot rtl={int(cores[c].slot.value)} model={m.cores[c].slot}")
+        if int(core.slot.value) != m.cores[0].slot:
+            diff.append(f"slot rtl={int(core.slot.value)} model={m.cores[0].slot}")
         if bad or diff:
             self.mismatches += 1
             if self.mismatches <= 5:
@@ -204,7 +202,7 @@ class AHost:
     def __init__(self, h):
         self.h = h
 
-    async def load_image(self, image, check=True, core=0):
+    async def load_image(self, image, check=True):
         """Same contract as Setl.load_image, including the lost-write check."""
         from setl import isa
         from setl.host import HostError
@@ -212,7 +210,7 @@ class AHost:
             e = await self.read_reg(isa.G_HOSTERR)
             if e:
                 await self.write_reg(isa.G_HOSTERR, e)
-        await self._call("load_image", image, check=False, core=core)
+        await self._call("load_image", image, check=False)
         if check:
             e = await self.read_reg(isa.G_HOSTERR)   # [2] = the last byte still waiting
             if e:

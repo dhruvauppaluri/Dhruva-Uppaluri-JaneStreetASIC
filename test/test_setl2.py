@@ -39,38 +39,33 @@ PID = lambda p: p | ((~p & 0xF) << 4)
 
 @cocotb.test()
 async def test_setl2_registers_and_tapes(dut):
-    """Page 2 registers, both record memories, both tapes, PTR, RUNALL."""
+    """Page 1 and page 2 registers, the tape, PTR, RUNALL, a 32-bit CRC register."""
     h, host = await setup(dut)
     assert await host.read_reg(isa.X_ID2, page=X) == isa.CHIP_ID2
     assert await host.read_reg(isa.G_VERSION) == isa.CHIP_VERSION
     assert await host.read_reg(isa.G_ID, page=1) == isa.CHIP_ID
-    await host.write_regs(0x10 * 5 + isa.X_BE_PER_LO, [0x34, 0x12, 0x07, 0x09, 0xD5, 0xFF], page=X)
-    assert list(await host.read_regs(0x10 * 5 + isa.X_BE_PER_LO, 6, page=X)) == \
-        [0x34, 0x12, 0x07, 0x09, 0xD5, 0xFF]
-    assert await host.xread(6, isa.X_CRCW) == 15          # 16-bit CRC by default
-    # both record memories, independently
-    a = {0: 0x0123456789ABCDEF, 511: 0x5A5A5A5AA5A5A5A5}
-    b = {0: 0xFEDCBA9876543210, 300: 0x1111222233334444}
-    await host.load_image(a, core=0)
-    await host.load_image(b, core=1)
-    for w, v in a.items():
-        assert await host.read_word(w, core=0) == v
-    for w, v in b.items():
-        assert await host.read_word(w, core=1) == v
-    # both tapes, byte-granular, independently
-    await host.write_tape(0, 0x10, b"tape-A")
-    await host.write_tape(1, 0x7FA, b"tape-B")
-    assert bytes(await host.read_tape(0, 0x10, 6)) == b"tape-A"
-    assert bytes(await host.read_tape(1, 0x7FA, 6)) == b"tape-B"
-    assert bytes(await host.read_tape(1, 0x10, 6)) != b"tape-A"
-    await host.config_tape(3, pbase=5, lbase=2, ptr=0x5A7)
-    assert await host.xread(3, isa.X_PTR_LO) == 0xA7
-    assert await host.xread(3, isa.X_PTR_HI) == 0x05
-    assert await host.xread(3, isa.X_TAPE) == 0x25
-    # a 32-bit CRC register through both pages
-    await host.config_crc32(6, poly=0x04C11DB7, init=0xFFFFFFFF, residue=0xC704DD7B)
-    assert list(await host.read_regs(isa.X_CRCHI + 8 * 6, 6, page=X)) == \
-        [0xC1, 0x04, 0xFF, 0xFF, 0x04, 0xC7]
+    await host.write_regs(isa.R_TA_LO, [0x34, 0x12, 0x78, 0x56], page=1)     # lane 4 TA/TB
+    assert list(await host.read_regs(isa.R_TA_LO, 4, page=1)) == [0x34, 0x12, 0x78, 0x56]
+    assert list(await host.read_regs(isa.R_TA_LO, 4)) == [0, 0, 0, 0]       # lane 0 untouched
+    await host.load_image({0: 0x0123456789ABCDEF, 511: 0x5A5A5A5AA5A5A5A5})
+    assert await host.read_word(511) == 0x5A5A5A5AA5A5A5A5
+    await host.write_tape(0x10, b"tape-1")
+    await host.write_tape(0x7FA, b"tape-2")
+    assert bytes(await host.read_tape(0x10, 6)) == b"tape-1"
+    assert bytes(await host.read_tape(0x7FA, 6)) == b"tape-2"
+    await host.config_tape(6, pbase=5, lbase=2, ptr=0x5A7)
+    assert await host.xread(6, isa.X_PTR_LO) == 0xA7
+    assert await host.xread(6, isa.X_PTR_HI) == 0x05
+    assert await host.xread(6, isa.X_TAPE) == 0x25
+    await host.link(7, 3)
+    assert await host.xread(7, isa.X_LINK) == 0x0B
+    # the live CRC of a full lane is 32 bits wide; a light lane's is 16
+    await host.write_regs(isa.G_CRC + 8 * 2 + 6, [0x78, 0x56])
+    await host.write_regs(isa.X_CRCHI + 8 * 2 + 6, [0x34, 0x12], page=X)
+    assert await host.read_crc(2) == 0x12345678
+    await host.write_regs(isa.G_CRC + 8 * 1 + 6, [0xCD, 0xAB], page=1)       # lane 5
+    await host.write_regs(isa.X_CRCHI + 8 * 5 + 6, [0x34, 0x12], page=X)
+    assert await host.read_crc(5) == 0xABCD
     await host.run_all(0x00)
     assert await host.read_reg(isa.X_RUNALL, page=X) == 0
     h.check()
@@ -78,40 +73,33 @@ async def test_setl2_registers_and_tapes(dut):
 
 @cocotb.test()
 async def test_eight_lanes_at_once(dut):
-    """Both cores in 4-lane mode, all eight lanes started in the same clock by
-    RUNALL: four UART transmitters at four bit rates on uo0-uo3, and four UART
-    receivers on the other lanes reading those pins back on chip."""
+    """8-lane barrel, all eight lanes started in the same clock by RUNALL: four
+    UART transmitters at four bit rates on uo0-uo3 (lanes 0, 1, 4, 5), and four
+    UART receivers (lanes 2, 3, 6, 7) reading those pins back on chip."""
     h, host = await setup(dut)
     tx, txs, _ = src("uart_tx.setl", 0)
-    rxs = []
     img = dict(tx)
-    for k in range(2):
+    rxs = []
+    for k in range(4):
         r, rs, _ = src("uart_rx.setl", 16 + 16 * k, **{".pin rx ui0": f".pin rx uo{k}"})
         img.update(r)
         rxs.append(rs)
-    imgb = dict(tx)
-    rxsb = []
-    for k in range(2):
-        r, rs, _ = src("uart_rx.setl", 16 + 16 * k, **{".pin rx ui0": f".pin rx uo{k + 2}"})
-        imgb.update(r)
-        rxsb.append(rs)
-    await host.load_image(img, core=0)
-    await host.load_image(imgb, core=1)
-    await host.set_modes(True, True)
-    bits = {0: 12, 1: 16, 4: 20, 5: 24}                   # ticks per bit, per transmitter
-    pins = {0: "uo0", 1: "uo1", 4: "uo2", 5: "uo3"}
+    await host.load_image(img)
+    await host.set_lanes(8)
+    bits = {0: 6, 1: 8, 4: 10, 5: 12}                     # ticks per bit (a tick is 8 clocks)
+    pins = {0: 0, 1: 1, 4: 2, 5: 3}
+    rx_of = {0: 2, 1: 3, 4: 6, 5: 7}
     for t, b in bits.items():
-        await host.config_lane(t, start=txs["uart_tx"], ta=b - 1, outmap=[pins[t]])
-        r = t + 2                                         # receiver lane: 2, 3, 6, 7
-        rs = (rxs if t < 4 else rxsb)[t & 1]
-        await host.config_lane(r, start=rs["uart_rx"], ta=b - 1, tb=round(1.5 * b) - 2)
-    msgs = {0: b"lane0", 1: b"LANE1", 4: b"lane4", 5: b"LANE5"}
+        await host.config_lane(t, start=txs["uart_tx"], ta=b - 1, outmap=[f"uo{pins[t]}"])
+        await host.config_lane(rx_of[t], start=rxs[pins[t]]["uart_rx"], ta=b - 1,
+                               tb=round(1.5 * b) - 2)
+    msgs = {0: b"lane0", 1: b"LANE1", 4: b"ln4!", 5: b"LN5?"}   # lanes 4-7 have 4-deep FIFOs
     for t, m in msgs.items():
         await host.push(t, m)
     await host.run_all(0xFF)
-    await ClockCycles(dut.clk, 4 * 24 * 10 * 6 + 2000)
+    await ClockCycles(dut.clk, 8 * 12 * 10 * 6 + 2000)
     for t, m in msgs.items():
-        r = t + 2
+        r = rx_of[t]
         st = await host.status(r)
         got = bytes(await host.pop(r, st["rx"]))
         assert got == m and st["event"] == 0, (r, got, st)
@@ -121,7 +109,7 @@ async def test_eight_lanes_at_once(dut):
 async def usb_fs_setup(host, tx_lane=0, rx_lane=1):
     tx, txs, _ = src("usb_fs_tx.setl", 0)
     rx, rxs, _ = src("usb_fs_rx.setl", 32)
-    await host.load_image({**tx, **rx}, core=tx_lane >> 2)
+    await host.load_image({**tx, **rx})
     usb = isa.CTRL_CRC | (6 << 4)
     await host.config_lane(tx_lane, start=txs["usb_fs_tx"], outmap=["uo0", "uo1"], outinit=0b0001,
                            ctrl=usb, match=0x02, mask=0x03)
@@ -137,8 +125,8 @@ async def usb_fs_setup(host, tx_lane=0, rx_lane=1):
 @cocotb.test()
 async def test_usb_full_speed(dut):
     """USB full speed, 12 Mb/s at the 48 MHz sign-off clock (4 clocks a bit):
-    lane 0 sends packets with all line coding on chip (NRZI, stuffing, CRC-16,
-    SE0 end of packet, D+/D- pair) from a 12-record program; an independent
+    lane 0 sends packets from the tape with all line coding on chip (NRZI,
+    stuffing, CRC-16, SE0 end of packet, D+/D- pair) from a 15-record program; an independent
     decoder checks every edge on the 4-clock grid.  Lane 1 receives the same
     packets through the pin readback with DPLL clock recovery, SYNC hunt,
     un-stuffing and a CRC check (11 records)."""
@@ -148,9 +136,9 @@ async def test_usb_full_speed(dut):
     data = [0x80, 0x06, 0x00, 0x01, 0xFF, 0xFF, 0x40, 0x00]      # GET_DESCRIPTOR, stuffing-prone
     cases = [(PID(0x3), data), (PID(0x2), []), (PID(0xB), [0x5A]), (PID(0x3), [0xFF] * 12)]
     for pid, payload in cases:
-        await host.push(0, [pid] + payload)                       # the whole packet is queued...
+        await host.write_tape(0, bytes([1 + len(payload), pid] + payload))   # the packet, in the tape
         cap = cocotb.start_soon(bfm.usb_ls_capture(h, dp=0, dm=1, period=4, j=(1, 0)))
-        await host.write_reg(isa.G_HFLAG, 1)                      # ...then released
+        await host.write_reg(isa.G_HFLAG, 1)                      # send it
         pkt, problems = await cap
         await host.write_reg(isa.G_HFLAG, 0)
         assert not problems, problems
@@ -231,28 +219,27 @@ async def test_usb_fs_rx_clock_recovery(dut):
 
 @cocotb.test()
 async def test_ethernet_10base_t(dut):
-    """10BASE-T: a 60-byte frame streamed from tape A by lane 0 (core A) with
+    """10BASE-T: a 60-byte frame streamed from the tape by lane 0 with
     Manchester coding and the CRC-32 FCS on chip at 4 clocks a bit (10 Mb/s at
-    40 MHz), checked by an independent Manchester decoder and zlib.crc32; lane 4
-    (core B) receives it through the pin readback, hunts the SFD, checks the FCS
-    and writes the whole frame into tape B at the line rate."""
+    40 MHz), checked by an independent Manchester decoder and zlib.crc32; lane 1
+    receives it through the pin readback, hunts the SFD, checks the FCS and
+    writes the whole frame into another page of the tape at the line rate."""
     h, host = await setup(dut)
     tx, txs, _ = src("eth_tx.setl", 0)
-    rx, rxs, _ = src("eth_rx.setl", 0)
-    await host.load_image(tx, core=0)
-    await host.load_image(rx, core=1)
+    rx, rxs, _ = src("eth_rx.setl", 64)
+    await host.load_image({**tx, **rx})
     frame = bytes([0xFF] * 6 + [0x02, 0x00, 0x5E, 0x10, 0x00, 0x01] + [0x08, 0x06]) + \
         bytes(range(0x30, 0x30 + 46))
-    await host.write_tape(0, 0, bytes([len(frame)]) + frame)
+    await host.write_tape(0, bytes([len(frame)]) + frame)
     await host.config_lane(0, start=txs["eth_tx"], outmap=["uo0", "uo1"], outinit=0, ctrl=isa.CTRL_CRC)
     await host.config_crc32(0, poly=0xEDB88320, init=0xFFFFFFFF)
     await host.config_be(0, isa.BE_EN | isa.BE_MANCH | isa.BE_DIFF, ctrl2=isa.BE2_CRCINV, per=3)
-    await host.config_lane(4, start=rxs["eth_rx"], ctrl=isa.CTRL_CRC)
-    await host.config_crc32(4, poly=0xEDB88320, init=0xFFFFFFFF, residue=0xDEBB20E3)
-    await host.config_be(4, isa.BE_RX | isa.BE_MANCH | isa.BE_HUNT, per=3,
+    await host.config_lane(1, start=rxs["eth_rx"], ctrl=isa.CTRL_CRC)
+    await host.config_crc32(1, poly=0xEDB88320, init=0xFFFFFFFF, residue=0xDEBB20E3)
+    await host.config_be(1, isa.BE_RX | isa.BE_MANCH | isa.BE_HUNT, per=3,
                          isel=isa.PINS["uo0"], sync=0xD5, smask=0xFF, idle=1)
-    await host.config_tape(4, pbase=0)
-    await host.run_all(0x11)
+    await host.config_tape(1, pbase=4)                      # the frame lands at 0x400
+    await host.run(0b11)
     cap = cocotb.start_soon(bfm.manchester_capture(h, pin=0, period=4))
     await host.write_reg(isa.G_HFLAG, 1)
     bits, problems = await cap
@@ -261,30 +248,29 @@ async def test_ethernet_10base_t(dut):
     fcs = zlib.crc32(frame).to_bytes(4, "little")
     assert wire == bytes([0x55] * 7 + [0xD5]) + frame + fcs, wire.hex()
     await ClockCycles(dut.clk, 100)
-    n = await host.xread(4, isa.X_PTR_LO)
+    n = await host.xread(1, isa.X_PTR_LO)
     assert n == len(frame) + 4, n
-    assert bytes(await host.read_tape(1, 0, n)) == frame + fcs
-    assert (await host.read_reg(isa.X_FLAGS, page=X)) & 0x10, "receiver did not accept the FCS"
-    assert (await host.status(4))["event"] == 0
+    assert bytes(await host.read_tape(0x400, n)) == frame + fcs
+    assert (await host.read_reg(isa.X_FLAGS, page=X)) & 0x02, "receiver did not accept the FCS"
+    assert (await host.status(1))["event"] == 0
     h.check()
 
 
 @cocotb.test()
 async def test_link_bridge_hostless(dut):
-    """A protocol bridge with no host in the data path: lane 4 (core B) receives
-    UART at one bit rate, its RX FIFO is linked to lane 0's TX FIFO (core A),
-    and lane 0 retransmits at another rate.  The host only configures."""
+    """A protocol bridge with no host in the data path: lane 1 receives UART at
+    one bit rate, its RX FIFO is linked to lane 0's TX FIFO, and lane 0
+    retransmits at another rate.  The host only configures."""
     h, host = await setup(dut)
-    rx, rxs, _ = src("uart_rx.setl", 0)
+    rx, rxs, _ = src("uart_rx.setl", 16)
     tx, txs, _ = src("uart_tx.setl", 0)
-    await host.load_image(rx, core=1)
-    await host.load_image(tx, core=0)
+    await host.load_image({**rx, **tx})
     slow, fast = 30, 9                                    # ticks per bit; 2-lane barrels
-    await host.config_lane(4, start=rxs["uart_rx"], ta=slow - 1, tb=round(1.5 * slow) - 2)
+    await host.config_lane(1, start=rxs["uart_rx"], ta=slow - 1, tb=round(1.5 * slow) - 2)
     await host.config_lane(0, start=txs["uart_tx"], ta=fast - 1, outmap=["uo0"])
-    await host.link(0, 4)
+    await host.link(0, 1)
     h.set_ui(0, 1)
-    await host.run_all(0x11)
+    await host.run(0b11)
     msg = b"bridged\x00\xff"
     got = cocotb.start_soon(bfm.uart_recv(dut.clk, lambda: h.uo_level(0), 2 * fast, len(msg)))
     await bfm.uart_send(dut.clk, lambda v: h.set_ui(0, v), 2 * slow, msg)
@@ -334,7 +320,7 @@ async def test_i2c_learn_and_become(dut):
     lut = bytearray(256)
     for a, v in I2C_LUT.items():
         lut[a] = v
-    await host.write_tape(0, 0x000, bytes(lut))                  # LBASE page 0
+    await host.write_tape(0x000, bytes(lut))                     # LBASE page 0
     await host.config_lane(0, start=lns["i2c_learn"], msb=True, match=0x02, mask=0x02)
     await host.config_tape(0, pbase=1, lbase=0)                  # learned registers: page 1
     await host.config_lane(1, start=ees["i2c_eeprom"], msb=True,
@@ -348,7 +334,7 @@ async def test_i2c_learn_and_become(dut):
     await host.run(0b01)
     real = await i2c_session(mcu)
     assert real == [[0x12, 0x34, 0x56, 0x78], [0x33], [0x5A, 0x5B]], real
-    learned = bytes(await host.read_tape(0, 0x100, 0x12))
+    learned = bytes(await host.read_tape(0x100, 0x12))
     assert learned[0:4] == bytes([0x12, 0x34, 0x56, 0x78]) and learned[0x0F] == 0x33 and \
         learned[0x10:0x12] == bytes([0x5A, 0x5B]), learned.hex()
     # ---- unplug the device; the chip becomes it ----
@@ -376,52 +362,51 @@ async def test_i2c_learn_and_become(dut):
 
 @cocotb.test()
 async def test_identify_protocol(dut):
-    """Which protocol is on this wire?  Eight lanes run eight hypotheses on the
-    same input at once: UART receivers at four bit rates (each flags framing
-    errors) and, on core B, a Manchester receiver hunting a sync byte.  A UART
-    stream leaves exactly one UART hypothesis clean; a Manchester frame wakes
-    only the Manchester lane."""
+    """Which protocol is on this wire?  Lanes run competing hypotheses on the same
+    input at once: the four light lanes are UART receivers at four bit rates
+    (each flags framing errors) and lane 0's bit engine is a Manchester receiver
+    hunting a sync byte.  A UART stream leaves exactly one UART hypothesis
+    clean and the Manchester lane silent; a Manchester frame is picked up by
+    the Manchester lane."""
     h, host = await setup(dut)
-    rates = [10, 13, 17, 22]                            # ticks per bit (4-lane barrel)
+    rates = [5, 7, 9, 12]                                # ticks per bit (8-lane barrel: 8 clocks)
     img = {}
     syms = []
     for k in range(4):
         r, rs, _ = src("uart_rx.setl", 16 * k)
         img.update(r)
         syms.append(rs)
-    await host.load_image(img, core=0)
-    erx = """
+    m_img, m_sym, _ = assemble(""".org 100
 .lane man
 arm:  be on
 wt:   in brdy wait pin
       des push   goto wt
-"""
-    m_img, m_sym, _ = assemble(erx)
-    await host.load_image(m_img, core=1)
-    await host.set_mode4(True, core=0)
+""")
+    await host.load_image({**img, **m_img})
+    await host.set_lanes(8)
     for k, b in enumerate(rates):
-        await host.config_lane(k, start=syms[k]["uart_rx"], ta=b - 1, tb=round(1.5 * b) - 2)
-    await host.config_lane(4, start=m_sym["man"])
-    await host.config_be(4, isa.BE_RX | isa.BE_MANCH | isa.BE_HUNT, per=7, isel=isa.PINS["ui0"],
+        await host.config_lane(4 + k, start=syms[k]["uart_rx"], ta=b - 1, tb=round(1.5 * b) - 2)
+    await host.config_lane(0, start=m_sym["man"])
+    await host.config_be(0, isa.BE_RX | isa.BE_MANCH | isa.BE_HUNT, per=7, isel=isa.PINS["ui0"],
                          sync=0xD5, smask=0xFF)
     h.set_ui(0, 1)
-    await host.run_all(0x1F)
+    await host.run_all(0xF1)
 
     async def verdict():
         out = []
         for k in range(4):
-            st = await host.status(k)
-            got = bytes(await host.pop(k, st["rx"]))
+            st = await host.status(4 + k)
+            got = bytes(await host.pop(4 + k, st["rx"]))
             out.append((got, st["event"]))
-            await host.clear_event(k)
-        st = await host.status(4)
-        await host.pop(4, st["rx"])
+            await host.clear_event(4 + k)
+        st = await host.status(0)
+        await host.pop(0, st["rx"])
         return out, st["rx"]
 
-    true_rate = 2                                        # index into rates
-    msg = bytes([0x41, 0x0F, 0xF0, 0x81, 0x7E, 0x00, 0xFF, 0x3C, 0xC3, 0x99, 0x66, 0x55])
-    await bfm.uart_send(dut.clk, lambda v: h.set_ui(0, v), 4 * rates[true_rate], msg)
-    await ClockCycles(dut.clk, 4 * 30 * 12)
+    true_rate = 2
+    msg = bytes([0x41, 0x0F, 0xF0, 0x7E])                # the light lanes' RX FIFOs are 4 deep
+    await bfm.uart_send(dut.clk, lambda v: h.set_ui(0, v), 8 * rates[true_rate], msg)
+    await ClockCycles(dut.clk, 8 * 15 * 12)
     uart, man = await verdict()
     clean = [k for k, (got, ev) in enumerate(uart) if got == msg and not ev]
     assert clean == [true_rate], uart
@@ -439,6 +424,6 @@ wt:   in brdy wait pin
         await ClockCycles(dut.clk, 4)
     h.set_ui(0, 0)
     await ClockCycles(dut.clk, 200)
-    st = await host.status(4)
-    assert list(await host.pop(4, st["rx"])) == [0xC0, 0xDE]
+    st = await host.status(0)
+    assert list(await host.pop(0, st["rx"])) == [0xC0, 0xDE]
     h.check()

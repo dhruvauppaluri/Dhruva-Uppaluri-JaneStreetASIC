@@ -52,14 +52,43 @@ class ModelBus:
         return (self.chip.outputs()[0] >> bit) & 1
 
     # ---- host port ---------------------------------------------------------------
-    def _read(self, a):
+    def _read(self, a, page=0):
         c = self.chip
+        if page == isa.PAGE_X:
+            if a < 0x80:
+                L, r = c.lanes[a >> 4], a & 0xF
+                if r == isa.X_BE_CTRL:
+                    return L.be.ctrl
+                if r == isa.X_LINK:
+                    return L.link
+                if r == isa.X_TAPE:
+                    return (L.lbase << 4) | L.pbase
+                if r == isa.X_PTR_LO:
+                    return L.ptr & 0xFF
+                if r == isa.X_PTR_HI:
+                    return L.ptr >> 8
+                if r == isa.X_BE_STAT:
+                    E = L.be
+                    return E.brdy() | (E.bend() << 1) | (E.synced << 2) | (E.ovr << 3) | (E.serr << 4)
+                return 0
+            if a < 0xC0:
+                L, r = c.lanes[(a - 0x80) >> 3], a & 7
+                return (L.crc >> (16 + 8 * (r & 1))) & 0xFF if r >= 6 else 0
+            C = c.cores[0]
+            return {isa.X_RUNALL: C.run, isa.X_ID2: isa.CHIP_ID2,
+                    isa.X_EVENTS: sum(L.event << L.idx for L in c.lanes),
+                    isa.X_FLAGS: sum(L.flag << L.idx for L in c.lanes),
+                    isa.X_MODE: C.mode4 | (C.mode8 << 1)}.get(a, 0)
+        grp = c.lanes[4 * page:4 * page + 4]
         if a < 0x40:
             lane, r = a >> 4, a & 0xF
             if r == isa.R_FIFO:
-                v = c.host_pop(lane)
-                return v
-            return self.shadow.get(a, 0)
+                return c.host_pop(4 * page + lane)
+            if isa.R_TA_LO <= r <= isa.R_TB_HI:
+                L = grp[lane]
+                v = L.ta if r < isa.R_TB_LO else L.tb
+                return (v >> (8 * (r & 1))) & 0xFF
+            return self.shadow.get((page, a), 0)
         if a == isa.G_ID:
             return isa.CHIP_ID
         if a == isa.G_VERSION:
@@ -67,29 +96,29 @@ class ModelBus:
         if a == isa.G_HOSTERR:
             return 0                       # the model never loses a host access
         if isa.G_STATUS <= a < isa.G_STATUS + 4:
-            L = c.lanes[a - isa.G_STATUS]
+            L = grp[a - isa.G_STATUS]
             return (min(L.tx.level, 7) | (min(L.rx.level, 7) << 3)
                     | (L.event << 6) | (L.ovf << 7))
         if isa.G_LEVEL <= a < isa.G_LEVEL + 8:
-            L = c.lanes[(a - isa.G_LEVEL) >> 1]
+            L = grp[(a - isa.G_LEVEL) >> 1]
             if (a - isa.G_LEVEL) & 1:
                 return L.rx.level
             return L.tx.level | (L.event << 6) | (L.ovf << 7)
         if a == isa.G_EVENTS:
-            return (sum(L.event << L.idx for L in c.lanes)
-                    | sum(L.flag << (4 + L.idx) for L in c.lanes))
+            return (sum(L.event << (L.idx & 3) for L in grp)
+                    | sum(L.flag << (4 + (L.idx & 3)) for L in grp))
         if isa.G_CRC <= a < isa.G_CRC + 32:
-            L = c.lanes[(a - isa.G_CRC) >> 3]
+            L = grp[(a - isa.G_CRC) >> 3]
             r = (a - isa.G_CRC) & 7
-            v = [L.poly, L.crc_init, L.crc_res, L.crc][r >> 1]
-            return (v >> (8 * (r & 1))) & 0xFF
-        return self.shadow.get(a, 0)
+            return (L.crc >> (8 * (r & 1))) & 0xFF if r >= 6 else 0
+        return self.shadow.get((page, a), 0)
 
     def xfer(self, data):
         data = bytes(data)
         out = bytearray(len(data))
         cmd = data[0] & 0xC0
         noinc = data[0] & 0x20
+        page = data[0] & 3
         self.step(self.byte_clocks)
         if cmd in (0x00, 0x40):
             if len(data) < 2:
@@ -98,10 +127,10 @@ class ModelBus:
             self.step(self.byte_clocks)
             for i in range(2, len(data)):
                 if cmd == 0x00:
-                    self.chip.write_reg(a, data[i])
-                    self.shadow[a] = data[i]
+                    self.chip.write_reg(a, data[i], page)
+                    self.shadow[(page, a)] = data[i]
                 else:
-                    out[i] = self._read(a) & 0xFF
+                    out[i] = self._read(a, page) & 0xFF
                 self.step(self.byte_clocks)
                 if not noinc:
                     a = (a + 1) & 0xFF
@@ -112,7 +141,9 @@ class ModelBus:
             self.step(self.byte_clocks)
             for i in range(3, len(data)):
                 if cmd == 0x80:
-                    self.chip.write_mem_byte(ba, data[i])
+                    self.chip.write_mem_byte(ba, data[i], page)
+                elif page == isa.MPAGE_TAPE:
+                    out[i] = self.chip.cores[0].tape[ba & (isa.TAPE_BYTES - 1)]
                 else:
                     w = self.chip.mem[(ba >> 3) % isa.NWORDS]
                     out[i] = (w >> (8 * (7 - (ba & 7)))) & 0xFF

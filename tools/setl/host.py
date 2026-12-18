@@ -47,7 +47,7 @@ class Setl:
             self.write_reg(isa.G_HOSTERR, e & 3)
         return e
 
-    def load_image(self, image, check=True, core=0):
+    def load_image(self, image, check=True):
         """Write {word_addr: 64-bit record} using one transaction per contiguous run.
 
         Lanes have priority on the record memory (that is what keeps their timing
@@ -64,7 +64,7 @@ class Setl:
             while j + 1 < len(addrs) and addrs[j + 1] == addrs[j] + 1:
                 j += 1
             data = b"".join(image[a].to_bytes(8, "big") for a in addrs[i:j + 1])
-            self.write_mem(addrs[i] * 8, data, page=core)
+            self.write_mem(addrs[i] * 8, data)
             i = j + 1
         if check:
             e = self.host_errors()
@@ -79,15 +79,15 @@ class Setl:
         self.load_image(image)
         return obj["symbols"]
 
-    def read_word(self, word_addr, core=0):
-        return int.from_bytes(self.read_mem(word_addr * 8, 8, page=core), "big")
+    def read_word(self, word_addr):
+        return int.from_bytes(self.read_mem(word_addr * 8, 8), "big")
 
     # ---- SETL 2: tape, links, bit engines -----------------------------------
-    def write_tape(self, core, byte_addr, data):
-        self.write_mem(byte_addr, data, page=isa.MPAGE_TAPE_A + core)
+    def write_tape(self, byte_addr, data):
+        self.write_mem(byte_addr, data, page=isa.MPAGE_TAPE)
 
-    def read_tape(self, core, byte_addr, n):
-        return self.read_mem(byte_addr, n, page=isa.MPAGE_TAPE_A + core)
+    def read_tape(self, byte_addr, n):
+        return self.read_mem(byte_addr, n, page=isa.MPAGE_TAPE)
 
     def xreg(self, lane, r, val):
         self.write_reg(0x10 * lane + r, val, page=isa.PAGE_X)
@@ -118,22 +118,21 @@ class Setl:
             self.write_regs(0x10 * lane + isa.X_PTR_LO, [ptr & 0xFF, ptr >> 8], page=isa.PAGE_X)
 
     def config_crc32(self, lane, poly, init=0, residue=0, width=32):
-        """Full CRC of up to 32 bits: low halves on the lane's core page, high halves on page 2."""
-        core, l = lane >> 2, lane & 3
-        self.write_regs(isa.G_CRC + 8 * l, [poly & 0xFF, (poly >> 8) & 0xFF, init & 0xFF,
-                                             (init >> 8) & 0xFF, residue & 0xFF, (residue >> 8) & 0xFF],
-                        page=core)
+        """CRC of up to 32 bits (lanes 0-3): low halves on page 0, high halves on page 2."""
+        self.write_regs(isa.G_CRC + 8 * lane, [poly & 0xFF, (poly >> 8) & 0xFF, init & 0xFF,
+                                                (init >> 8) & 0xFF, residue & 0xFF, (residue >> 8) & 0xFF])
         self.write_regs(isa.X_CRCHI + 8 * lane, [(poly >> 16) & 0xFF, poly >> 24, (init >> 16) & 0xFF,
                                                   init >> 24, (residue >> 16) & 0xFF, residue >> 24],
                         page=isa.PAGE_X)
         self.xreg(lane, isa.X_CRCW, width - 1)
 
     def run_all(self, mask8):
-        """Start/stop all eight lanes in one clock ([3:0] core A, [7:4] core B)."""
+        """Start/stop all eight lanes in one clock."""
         self.write_reg(isa.X_RUNALL, mask8, page=isa.PAGE_X)
 
-    def set_modes(self, a4, b4):
-        self.write_reg(isa.X_MODE, (1 if a4 else 0) | (2 if b4 else 0), page=isa.PAGE_X)
+    def set_lanes(self, n):
+        """Barrel width: 2, 4 or 8 lanes (tick = clk / n)."""
+        self.write_reg(isa.G_CTRL, {2: 0, 4: 1, 8: 2}[n])
 
     # ---- lane configuration -------------------------------------------------
     def config_lane(self, lane, start, ta=0, tb=0, div=0, msb=False, outmap=(),
@@ -188,11 +187,12 @@ class Setl:
         hi = int.from_bytes(self.read_regs(isa.X_CRCHI + 8 * lane + 6, 2, page=isa.PAGE_X), "little")
         return lo | (hi << 16)
 
-    def set_mode4(self, on, core=0):
-        self.write_reg(isa.G_CTRL, 1 if on else 0, page=core)
+    def set_mode4(self, on):
+        self.write_reg(isa.G_CTRL, 1 if on else 0)
 
-    def run(self, mask, core=0):
-        self.write_reg(isa.G_RUN, mask, page=core)
+    def run(self, mask):
+        """Run bits of lanes 0-3 (page 0); lanes 4-7 through run_all or page 1."""
+        self.write_reg(isa.G_RUN, mask)
 
     def push(self, lane, data):
         self.write_regs((lane & 3) * isa.LANE_STRIDE + isa.R_FIFO, list(data), noinc=True,

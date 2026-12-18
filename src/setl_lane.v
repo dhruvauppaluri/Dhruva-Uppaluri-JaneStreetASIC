@@ -8,7 +8,9 @@
 `default_nettype none
 
 module setl_lane #(
-    parameter IDX = 0
+    parameter IDX = 0,
+    parameter FULL = 1          // 1: bit engine, CRC up to 32 bits, TX/RX FIFOs 8/16 deep
+                                // 0: light lane (state graph and tape only, 16-bit CRC, 4/4)
 ) (
     input  wire        clk,
     input  wire        rst_n,
@@ -109,8 +111,10 @@ module setl_lane #(
     assign sr_o  = sr;
     assign cnt_o = cnt;
 
-    // ---- CRC with a programmable width (1-32 bits) ----
-    wire [31:0] crc_mask = 32'hFFFFFFFF >> (5'd31 - cfg_crcw);
+    localparam [4:0] FDEPTH = FULL ? 5'd16 : 5'd4;     // RX FIFO depth
+    // ---- CRC with a programmable width (1-32 bits; 16 on a light lane) ----
+    wire [4:0]  crcw     = FULL ? cfg_crcw : 5'd15;
+    wire [31:0] crc_mask = FULL ? (32'hFFFFFFFF >> (5'd31 - cfg_crcw)) : 32'h0000FFFF;
     function [31:0] crc_step;
         input [31:0] c;
         input        b;
@@ -163,12 +167,12 @@ module setl_lane #(
     wire       lane_pop, lane_push;
     wire [7:0] push_data;
 
-    setl_fifo txf (
+    setl_fifo #(.DEPTH(FULL ? 8 : 4)) txf (
         .clk(clk), .rst_n(rst_n),
         .push(tx_push), .wdata(tx_wdata), .pop(lane_pop),
         .head(tx_head), .level(tx_level)
     );
-    setl_fifo rxf (
+    setl_fifo #(.DEPTH(FULL ? 16 : 4)) rxf (
         .clk(clk), .rst_n(rst_n),
         .push(lane_push), .wdata(push_data), .pop(rx_pop),
         .head(rx_head), .level(rx_level)
@@ -209,7 +213,7 @@ module setl_lane #(
     wire ser_ok   = sp_ser & be_en & ~be_rx & ~e_hv & (tx_avail | ~sp_serpop);
     wire do_pop   = (act & (f_fifo == 2'd1) & tx_avail) | (sp_serpop & ser_ok);
     wire push_req = (act & (f_fifo == 2'd2)) | sp_despush;
-    wire push_ok  = push_req & (rx_level != 5'd16);
+    wire push_ok  = push_req & (rx_level != FDEPTH);
 
     // SR pipeline: (tape data) -> load -> out bit -> shift
     wire [1:0] cbyte = sp[1:0];
@@ -232,8 +236,8 @@ module setl_lane #(
     wire [31:0] crc_pre  = sp_crcclr ? cfg_crc_init : crc;
     wire        hold_n   = sp_crcclr ? 1'b0 : sp_crcnrd ? 1'b1 : crc_hold;
     wire        upd_en   = did_sh & cfg_ctrl[1] & ~hold_n;
-    wire [31:0] crcu0    = crc_step(crc_pre, 1'b0, cfg_poly, cfg_ctrl[3], cfg_crcw, crc_mask);
-    wire [31:0] crcu1    = crc_step(crc_pre, 1'b1, cfg_poly, cfg_ctrl[3], cfg_crcw, crc_mask);
+    wire [31:0] crcu0    = crc_step(crc_pre, 1'b0, cfg_poly, cfg_ctrl[3], crcw, crc_mask);
+    wire [31:0] crcu1    = crc_step(crc_pre, 1'b1, cfg_poly, cfg_ctrl[3], crcw, crc_mask);
     wire [31:0] crc_n    = upd_en ? (crc_b ? crcu1 : crcu0) : crc_pre;
     // run counter: `ones clr` accounts for an inserted stuff bit of opposite polarity
     wire [2:0]  runlen   = cfg_ctrl[6:4];
@@ -304,7 +308,7 @@ module setl_lane #(
     wire c_timer0 = (timer_n == 16'd0);
     wire c_cnt0   = (cnt_n == 8'd0);
     wire c_txrdy  = ((tx_level - {4'd0, do_pop}) != 5'd0);
-    wire c_rxfull = ((rx_level + {4'd0, push_ok}) == 5'd16);
+    wire c_rxfull = ((rx_level + {4'd0, push_ok}) == FDEPTH);
     wire c_rise   = ~first & ~last & cur;
     wire c_fall   = ~first & last & ~cur;
     wire c_match  = (((sr_n ^ cfg_match) & cfg_mask) == 8'd0);
@@ -346,7 +350,7 @@ module setl_lane #(
         endcase
     end
     wire q_txrdy   = do_pop ? (tx_level[4:1] != 4'd0) : tx_avail;
-    wire q_rxfull  = push_ok ? (rx_level == 5'd15) : (rx_level == 5'd16);
+    wire q_rxfull  = push_ok ? (rx_level == FDEPTH - 5'd1) : (rx_level == FDEPTH);
     // shift register after the action, for either input bit
     wire [7:0] srn0 = (act & f_sh) ? (cfg_msb ? {sr0[6:0], 1'b0} : {1'b0, sr0[7:1]}) : sr0;
     wire [7:0] srn1 = (act & f_sh) ? (cfg_msb ? {sr0[6:0], 1'b1} : {1'b1, sr0[7:1]}) : sr0;
@@ -435,13 +439,14 @@ module setl_lane #(
     // ---- TX ----
     wire tx_strobe = (e_clkm != 2'd0) ? ((e_hv & ~e_active) | (e_active & cedge)) :
                      (~e_active ? e_hv : (e_ph == 16'd0));
-    wire [16:0] mid17 = ({1'b0, cfg_per} + 17'd1) >> 1;
-    wire [15:0] mid = mid17[15:0];
+    // derived from the bit period one clock late (registered: no adders on the bit path)
+    reg  [15:0] mid, ign;
     wire tx_load   = (e_sc == 4'd0) & e_hv;
     wire tx_data   = (e_sc != 4'd0) | e_hv;
-    // CRC byte for a CRC token: top-aligned for MSB-first CRCs
-    wire [31:0] crc_al  = crc << (5'd31 - cfg_crcw);
-    wire [7:0]  crc_tok = (crc_left ? crc_al[31:24] : crc[7:0]) ^ {8{e_crcinv}};
+    // CRC byte for a CRC token: the low byte (reflected CRCs) or the top byte of
+    // the 8/16/24/32-bit register (MSB-first CRCs)
+    wire [7:0]  crc_top = crc[8*crcw[4:3] +: 8];
+    wire [7:0]  crc_tok = (crc_left ? crc_top : crc[7:0]) ^ {8{e_crcinv}};
     wire [31:0] crc_tsh = crc_left ? ((crc << 8) & crc_mask) : (crc >> 8);
     wire [7:0]  tS      = tx_load ? ((e_htag == 2'd3) ? crc_tok : e_H) : e_S;
     wire [1:0]  tstag   = tx_load ? e_htag : e_stag;
@@ -450,7 +455,6 @@ module setl_lane #(
     wire [31:0] tcrc_pre = (tx_load && e_htag == 2'd2) ? cfg_crc_init :
                            (tx_load && e_htag == 2'd3) ? crc_tsh : crc;
     wire        tcrc_upd = (tstag == 2'd0) & crc_en & ~crc_hold;
-    wire [31:0] tcrc_n  = tcrc_upd ? crc_step(tcrc_pre, tbit, cfg_poly, crc_left, cfg_crcw, crc_mask) : tcrc_pre;
     wire [4:0]  trun    = run_upd(ones, run_bit, tbit, runlen, any_pol);
     wire        tsym    = stuff_due ? stuff_bit : tbit;     // the symbol on the line
     wire        tline   = (e_code == 2'd0) ? tsym :
@@ -458,9 +462,12 @@ module setl_lane #(
 
     // ---- RX ----
     wire        redge   = inb ^ e_rlast;
-    wire [15:0] per1    = cfg_per + 16'd1;
-    wire [17:0] ign3    = {per1, 1'b0} + {1'b0, per1};
-    wire [15:0] ign     = (ign3[17:2] == 16'd0) ? 16'd0 : ign3[17:2] - 16'd1;
+    wire [16:0] per1    = {1'b0, cfg_per} + 17'd1;
+    wire [18:0] ign3    = {1'b0, per1, 1'b0} + {2'b0, per1};
+    wire [15:0] ign_n   = (ign3[18:2] == 17'd0) ? 16'd0 : ign3[17:2] - 16'd1;
+    always @(posedge clk or negedge rst_n)
+        if (!rst_n) begin mid <= 16'd0; ign <= 16'd0; end
+        else begin mid <= (cfg_per >> 1) + {15'd0, cfg_per[0]}; ign <= ign_n; end
     wire        rx_se0  = e_se0m & e_active & ~inb & ~inb2;
     wire [11:0] qc_n    = redge ? 12'd0 : (e_qc == 12'hFFF) ? e_qc : e_qc + 12'd1;
     wire        rx_idle = e_active & (cfg_idle != 8'd0) & (qc_n[11:4] >= cfg_idle);
@@ -485,12 +492,16 @@ module setl_lane #(
     wire        r_stuff  = e_stuffc & (ones == {1'b0, runlen});
     wire [4:0]  rrun     = run_upd(ones, run_bit, rbv, runlen, any_pol);
     wire        r_open   = e_crc_on | ~(e_hunt | (cfg_crcskip != 4'd0));
-    wire [31:0] rcrc_u   = crc_step(crc, rbv, cfg_poly, crc_left, cfg_crcw, crc_mask);
     wire [7:0]  rW_n     = cfg_msb ? {e_W[6:0], rbv} : {rbv, e_W[7:1]};
     wire [7:0]  rD_n     = cfg_msb ? {e_D[6:0], rbv} : {rbv, e_D[7:1]};
     wire        r_hunting = e_hunt & ~e_synced;
     wire        r_match  = (((rW_n ^ cfg_sync) & cfg_smask) == 8'd0);
     wire [3:0]  r_bc_inc = (e_bytecnt == 4'd15) ? 4'd15 : e_bytecnt + 4'd1;
+
+    // one CRC stepper serves the transmitter and the receiver (never both at once)
+    wire [31:0] ecrc_u  = crc_step(be_rx ? crc : tcrc_pre, be_rx ? rbv : tbit, cfg_poly, crc_left,
+                                   crcw, crc_mask);
+    wire [31:0] tcrc_n  = tcrc_upd ? ecrc_u : tcrc_pre;
 
     // engine results for the CRC and run counter (used only while the engine is on)
     reg [31:0] crc_e;
@@ -511,7 +522,7 @@ module setl_lane #(
                 ones_e = ones_rst; rb_e = rbv;
             end else begin
                 ones_e = rrun[3:0]; rb_e = rrun[4];
-                if (r_open & crc_en & ~crc_hold) crc_e = rcrc_u;
+                if (r_open & crc_en & ~crc_hold) crc_e = ecrc_u;
                 if (r_hunting) begin
                     if (r_match && cfg_crcskip == 4'd0) crc_e = cfg_crc_init;
                 end else if (e_dc == 4'd7 && ~e_crc_on && cfg_crcskip != 4'd0 && r_bc_inc == cfg_crcskip)
@@ -599,18 +610,20 @@ module setl_lane #(
             end
             if (host_crc_we[0]) crc[7:0]   <= host_wdata;
             if (host_crc_we[1]) crc[15:8]  <= host_wdata;
-            if (host_crc_we[2]) crc[23:16] <= host_wdata;
-            if (host_crc_we[3]) crc[31:24] <= host_wdata;
+            if (host_crc_we[2] & FULL) crc[23:16] <= host_wdata;
+            if (host_crc_we[3] & FULL) crc[31:24] <= host_wdata;
             if (host_ptr_we_lo) ptr[7:0]  <= host_wdata;
             if (host_ptr_we_hi) ptr[10:8] <= host_wdata[2:0];
-            // engine control: a lane op wins over a host write in the same clock
-            if (tick & sp_bectl) be_ctrl <= bectrl_n;
-            else if (host_bectrl_we) be_ctrl <= host_wdata;
-            // sticky engine status
-            if (ser_drop | e_ovr_set) e_ovr <= 1'b1;
-            else if (host_bstat_we & host_wdata[3]) e_ovr <= 1'b0;
-            if (e_serr_set) e_serr <= 1'b1;
-            else if (host_bstat_we & host_wdata[4]) e_serr <= 1'b0;
+            if (FULL) begin
+                // engine control: a lane op wins over a host write in the same clock
+                if (tick & sp_bectl) be_ctrl <= bectrl_n;
+                else if (host_bectrl_we) be_ctrl <= host_wdata;
+                // sticky engine status
+                if (ser_drop | e_ovr_set) e_ovr <= 1'b1;
+                else if (host_bstat_we & host_wdata[3]) e_ovr <= 1'b0;
+                if (e_serr_set) e_serr <= 1'b1;
+                else if (host_bstat_we & host_wdata[4]) e_serr <= 1'b0;
+            end
         end
     end
 

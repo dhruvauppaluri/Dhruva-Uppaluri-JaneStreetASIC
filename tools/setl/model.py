@@ -2,19 +2,16 @@
 host SPI shell).  The RTL is checked against this model cycle by cycle, so
 this file *is* the executable specification.
 
-SETL 2 is two SETL cores side by side:
-
-    core A: lanes 0-3, its own 512 x 64 record memory and 2 KB tape
-    core B: lanes 4-7, the same again
-
-Each core keeps the original deterministic barrel (a lane fetches a record only
-in its own slot, and the data is back before its next slot).  New per lane:
+SETL 2 runs eight lanes from one 512 x 64 record memory on the original
+deterministic barrel, now 2, 4 or 8 slots wide (a lane fetches a record only in
+its own slot, and the data is back before its next slot).  Lanes 0-3 are full
+lanes and lanes 4-7 light lanes (no bit engine).  New:
 
     * a *bit engine*: a programmable serializer/deserializer that runs at the
       full clock rate (NRZ / NRZI / Manchester, bit stuffing, CRC at bit rate,
       DPLL clock recovery, sync-pattern hunt, SE0 / idle end of frame,
       external-clock mode, clock output), fed and drained by the state graph;
-    * tape access: byte reads, writes and table lookups in the core's tape SRAM,
+    * tape access: byte reads, writes and table lookups in a 2 KB tape SRAM,
       issued in the lane's own slot (so no stalls, as for records);
     * a CRC/LFSR of programmable width up to 32 bits;
     * a link: the lane's TX FIFO can be fed by any lane's RX FIFO.
@@ -37,7 +34,8 @@ TAG_DATA, TAG_RAW, TAG_CLR, TAG_CRC = 0, 1, 2, 3
 class Fifo:
     DEPTH = 16
 
-    def __init__(self):
+    def __init__(self, depth=16):
+        self.DEPTH = depth
         self.q = []
 
     @property
@@ -94,6 +92,9 @@ class Engine:
         # input history: tracks the inputs every clock, enabled or not
         self.rlast = 0
         self.clast = 0
+        # derived from PER one clock late (registered in the RTL)
+        self.mid = 0     # (PER + 1) >> 1: Manchester TX mid-bit
+        self.ign = 0     # 3/4 bit - 1: Manchester RX ignore window
         self.reset(0)
 
     def reset(self, idle_lvl):
@@ -157,6 +158,10 @@ class Engine:
 class Lane:
     def __init__(self, idx):
         self.idx = idx          # global lane number 0-7
+        # lanes 0-3 are full lanes: a bit engine, a CRC of up to 32 bits, an 8-deep
+        # TX and a 16-deep RX FIFO.  Lanes 4-7 are light: state graph, tape and
+        # links, a 16-bit CRC, 4-deep FIFOs (they run in 8-lane mode).
+        self.full = idx < 4
         # config
         self.msb = 0
         self.ctrl = 0
@@ -196,8 +201,8 @@ class Lane:
         self.sw = 0          # stopwatch: counts ticks, saturates at 0xFFFF
         self.tdat = 0        # tape read data waiting for the next tick
         self.tload = 0
-        self.tx = Fifo()
-        self.rx = Fifo()
+        self.tx = Fifo(8 if self.full else 4)
+        self.rx = Fifo(16 if self.full else 4)
         self.event = 0
         self.ovf = 0
         self.be = Engine()
@@ -246,12 +251,13 @@ SER_TAG = {0x20: TAG_DATA, 0x21: TAG_RAW, 0x22: TAG_CLR, 0x23: TAG_CRC, 0x24: TA
 
 
 class Core:
-    def __init__(self, cid):
+    def __init__(self, cid=0):
         self.cid = cid
         self.mem = [0] * isa.NWORDS
         self.tape = bytearray(isa.TAPE_BYTES)
-        self.lanes = [Lane(4 * cid + i) for i in range(isa.NLANES)]
+        self.lanes = [Lane(i) for i in range(isa.NLANES_ALL)]
         self.mode4 = 0
+        self.mode8 = 0
         self.run = 0
         self.hflag = 0
         self.slot = 0
@@ -265,8 +271,8 @@ class Core:
 
 class Chip:
     def __init__(self):
-        self.cores = [Core(0), Core(1)]
-        self.lanes = self.cores[0].lanes + self.cores[1].lanes
+        self.cores = [Core(0)]
+        self.lanes = self.cores[0].lanes
         self.s1 = 0  # {uio, ui} first sync stage (16 bits)
         self.s2 = 0
         self.cycle = 0
@@ -312,18 +318,19 @@ class Chip:
 
     def write_mem_byte(self, byte_addr, val, page=0):
         """Host memory byte write, applied at the end of the current cycle.
-        Page 0/1: records of core A/B; page 2/3: tape of core A/B."""
+        Page 0: records; page 2: tape."""
         self._mem_writes.append((page, byte_addr, val & 0xFF))
 
     def _apply_write(self, page, addr, val):
         if page in (isa.PAGE_A, isa.PAGE_B):
-            self._apply_core_write(self.cores[page], addr, val)
+            self._apply_core_write(self.cores[0], page, addr, val)
         elif page == isa.PAGE_X:
             self._apply_x_write(addr, val)
 
-    def _apply_core_write(self, C, addr, val):
+    def _apply_core_write(self, C, grp, addr, val):
+        """Pages 0 and 1: the original register map, of lanes 0-3 and of lanes 4-7."""
         if addr < 0x40:
-            L = C.lanes[addr >> 4]
+            L = C.lanes[4 * grp + (addr >> 4)]
             r = addr & 0xF
             if r == isa.R_CTRL:
                 L.msb = val & 1
@@ -346,7 +353,7 @@ class Chip:
                 L.omap[r - isa.R_OMAP0] = val & 0xFF
             elif r == isa.R_OUTINIT:
                 L.outinit = val & 0xF
-                if not (C.run >> (L.idx & 3)) & 1:   # a stopped lane drives it at once
+                if not (C.run >> L.idx) & 1:   # a stopped lane drives it at once
                     L.slot_val = val & 0xF
             elif r == isa.R_MATCH:
                 L.match = val
@@ -355,16 +362,18 @@ class Chip:
             elif r == isa.R_FIFO:
                 self._host_push = (L.idx, val)
         elif addr == isa.G_CTRL:
-            self._cfg_writes.append((C.cid, val & 1))  # slot sequencing uses the old mode this cycle
+            if grp == 0:
+                self._cfg_writes.append(val & 3)  # slot sequencing uses the old mode this cycle
         elif addr == isa.G_RUN:
-            self._host_run[C.cid] = val & 0xF
+            cur = C.run if self._host_run is None else self._host_run
+            self._host_run = (cur & ~(0xF << 4 * grp)) | ((val & 0xF) << 4 * grp)
         elif addr == isa.G_HFLAG:
-            C.hflag = val & 0xF
+            C.hflag = (C.hflag & ~(0xF << 4 * grp)) | ((val & 0xF) << 4 * grp)
         elif isa.G_STATUS <= addr < isa.G_STATUS + 4:
-            L = C.lanes[addr - isa.G_STATUS]
+            L = C.lanes[4 * grp + addr - isa.G_STATUS]
             self._host_clr = (L.idx, val)
         elif isa.G_CRC <= addr < isa.G_CRC + 32:
-            L = C.lanes[(addr - isa.G_CRC) >> 3]
+            L = C.lanes[4 * grp + ((addr - isa.G_CRC) >> 3)]
             r = addr & 7
             name = ("poly", "crc_init", "crc_res", "crc")[r >> 1]
             sh = 8 * (r & 1)
@@ -379,6 +388,8 @@ class Chip:
             L = self.lanes[addr >> 4]
             E = L.be
             r = addr & 0xF
+            if not L.full and r not in (isa.X_LINK, isa.X_TAPE, isa.X_PTR_LO, isa.X_PTR_HI):
+                return                       # a light lane has no engine and a 16-bit CRC
             if r == isa.X_BE_CTRL:
                 self._host_bectrl = (L.idx, val)
             elif r == isa.X_BE_CTRL2:
@@ -415,6 +426,8 @@ class Chip:
         elif addr < 0xC0:
             L = self.lanes[(addr - 0x80) >> 3]
             r = addr & 7
+            if not L.full:
+                return
             name = ("poly", "crc_init", "crc_res", "crc")[r >> 1]
             sh = 16 + 8 * (r & 1)
             if name == "crc":
@@ -423,11 +436,9 @@ class Chip:
                 cur = getattr(L, name)
                 setattr(L, name, (cur & ~(0xFF << sh)) | (val << sh))
         elif addr == isa.X_RUNALL:
-            self._host_run[0] = val & 0xF
-            self._host_run[1] = (val >> 4) & 0xF
+            self._host_run = val & 0xFF
         elif addr == isa.X_MODE:
-            self._cfg_writes.append((0, val & 1))
-            self._cfg_writes.append((1, (val >> 1) & 1))
+            self._cfg_writes.append(val & 3)
 
     # ------------------------------------------------------------- outputs
     def outputs(self):
@@ -469,7 +480,7 @@ class Chip:
         v = self.s2 & 0xFFFF
         v |= (self.uo_q & 0x7F) << 16
         v |= self.lanes[L.idx ^ 4].flag << 23
-        for M in self.cores[L.idx >> 2].lanes:
+        for M in self.lanes[L.idx & 4:(L.idx & 4) + 4]:
             v |= M.flag << (24 + (M.idx & 3))
         v |= L.be.brdy() << 28
         v |= L.be.bend() << 29
@@ -480,16 +491,17 @@ class Chip:
     def step(self, ui_in=0, uio_in=0):
         invecs = [self.in_vec(L) for L in self.lanes]
         pre = [(L.be.en, (L.be.ctrl2 >> 3) & 1) for L in self.lanes]
+        pre_per = [L.be.per for L in self.lanes]
         uo_now, uio_now, oe_now = self.route()
         updates = []
         mem_reqs = [None, None]   # per core: (lane, addr)
         tape_reqs = [None, None]  # per core: (lane, byte_addr, we, data)
 
         for C in self.cores:
-            nl = 4 if C.mode4 else 2
+            nl = 8 if C.mode8 else 4 if C.mode4 else 2
             for L in C.lanes:
                 u = {}
-                p = L.idx & 3
+                p = L.idx
                 me = (C.slot == p) and p < nl
                 runbit = (C.run >> p) & 1
                 if C.rd_valid and C.rd_lane == p and L.pending:
@@ -518,7 +530,7 @@ class Chip:
         # host register writes (they take effect at the end of this clock)
         self._host_push = self._host_clr = self._host_crc = None
         self._host_ptr = self._host_bclr = self._host_bectrl = None
-        self._host_run = [None, None]
+        self._host_run = None
         writes, self._writes = self._writes, []
         for pg, a, v in writes:
             self._apply_write(pg, a, v)
@@ -534,7 +546,7 @@ class Chip:
             if not L.link & 8:
                 continue
             S = self.lanes[L.link & 7]
-            if S.idx in taken or not S.rx.q or len(L.tx.q) >= Fifo.DEPTH:
+            if S.idx in taken or not S.rx.q or len(L.tx.q) >= L.tx.DEPTH:
                 continue
             if (hp is not None and hp[0] == L.idx) or (hpop is not None and hpop == S.idx):
                 continue
@@ -590,7 +602,7 @@ class Chip:
                 L.be.serr = 1
             elif hbclr is not None and hbclr[0] == L.idx and hbclr[1] & 0x10:
                 L.be.serr = 0
-            if hp is not None and hp[0] == L.idx and len(L.tx.q) < Fifo.DEPTH:
+            if hp is not None and hp[0] == L.idx and len(L.tx.q) < L.tx.DEPTH:
                 L.tx.q.append(hp[1])
             if hpop is not None and hpop == L.idx and L.rx.q:
                 L.rx.q.pop(0)
@@ -602,9 +614,12 @@ class Chip:
         for S, L, b in link_moves:
             S.rx.q.pop(0)
             L.tx.q.append(b)
-        for L, (en0, idle0) in zip(self.lanes, pre):
+        for L, (en0, idle0), per in zip(self.lanes, pre, pre_per):
             if not en0:                  # a disabled engine is held in reset
                 L.be.reset(idle0)
+            if L.full:
+                L.be.mid = (per + 1) >> 1
+                L.be.ign = max((((per + 1) * 3) >> 2) - 1, 0)
             L.be.rlast = bit(invecs[L.idx], L.be.isel)   # input history, every clock
             L.be.clast = bit(invecs[L.idx], L.be.csel)
 
@@ -625,28 +640,26 @@ class Chip:
             if t is not None and t[2]:
                 C.tape[t[1]] = t[3]
 
-        for C in self.cores:
-            if hrun[C.cid] is not None:
-                for L in C.lanes:
-                    p = L.idx & 3
-                    if (hrun[C.cid] >> p) & 1 and not (C.run >> p) & 1:
-                        L.restart()
-                        L.be.reset((L.be.ctrl2 >> 3) & 1)
-                C.run = hrun[C.cid]
+        C = self.cores[0]
+        if hrun is not None:
+            for L in C.lanes:
+                if (hrun >> L.idx) & 1 and not (C.run >> L.idx) & 1:
+                    L.restart()
+                    L.be.reset((L.be.ctrl2 >> 3) & 1)
+            C.run = hrun
 
-        for C in self.cores:
-            C.slot = (C.slot + 1) & 3 if C.mode4 else (C.slot ^ 1) & 1
-        for cid, v in self._cfg_writes:
-            self.cores[cid].mode4 = v
+        C.slot = (C.slot + 1) & 7 if C.mode8 else (C.slot + 1) & 3 if C.mode4 else (C.slot ^ 1) & 1
+        for v in self._cfg_writes:
+            C.mode4, C.mode8 = v & 1, (v >> 1) & 1
         self._cfg_writes = []
         for pg, ba, v in self._mem_writes:
-            if pg < 2:
+            if pg == isa.MPAGE_REC:
                 sh = (7 - (ba & 7)) * 8
                 w = (ba >> 3) & (isa.NWORDS - 1)
-                m = self.cores[pg].mem
+                m = C.mem
                 m[w] = (m[w] & ~(0xFF << sh)) | (v << sh)
-            else:
-                self.cores[pg - 2].tape[ba & (isa.TAPE_BYTES - 1)] = v
+            elif pg == isa.MPAGE_TAPE:
+                C.tape[ba & (isa.TAPE_BYTES - 1)] = v
         self._mem_writes = []
         self.uo_q = uo_now & 0x7F
         self.uio_q = uio_now
@@ -680,7 +693,7 @@ class Chip:
         des_push = special and sp == 0x29
         pop = (act and f["fifo"] == isa.FIFO_POP and tx_avail) or (ser_pop and ser_ok)
         push_req = (act and f["fifo"] == isa.FIFO_PUSH) or des_push
-        push_ok = push_req and len(L.rx.q) < Fifo.DEPTH
+        push_ok = push_req and len(L.rx.q) < L.rx.DEPTH
 
         # SR pipeline inside one tick: (tape data) -> load (pop/ld/special) -> out bit -> shift
         if act and f["fifo"] == isa.FIFO_POP and tx_avail:
@@ -755,13 +768,13 @@ class Chip:
             "timer0": int(timer_n == 0),
             "cnt0": int(cnt_n == 0),
             "txready": int(len(L.tx.q) - int(pop) != 0),
-            "rxfull": int(len(L.rx.q) + int(push_ok) == Fifo.DEPTH),
+            "rxfull": int(len(L.rx.q) + int(push_ok) == L.rx.DEPTH),
             "pin": cur,
             "rise": int((not L.first) and L.last == 0 and cur == 1),
             "fall": int((not L.first) and L.last == 1 and cur == 0),
             "match": int(((sr_n ^ L.match) & L.mask) == 0),
             "bit": (sr_n >> 7) & 1 if L.msb else sr_n & 1,
-            "hflag": (C.hflag >> (L.idx & 3)) & 1,
+            "hflag": (C.hflag >> L.idx) & 1,
             "crcok": int(crc_n == L.crc_res),
             "ones": int(runlen != 0 and ones_n == runlen),
         }
@@ -833,7 +846,7 @@ class Chip:
             u["_ser"] = (ser_ok, L.tx.q[0] if ser_pop and tx_avail else sr_n, SER_TAG[sp])
         if des:
             u["_des"] = True
-        if special and 0x30 <= sp <= 0x35:
+        if special and 0x30 <= sp <= 0x35 and L.full:
             ctrl = E.ctrl
             if sp == 0x30:
                 ctrl |= isa.BE_EN
@@ -869,7 +882,7 @@ class Chip:
         ser = u.pop("_ser", None)
         des = u.pop("_des", False)
         g = {}
-        if ser is not None and not ser[0]:
+        if ser is not None and not ser[0] and L.full:
             g["_set_ovr"] = True              # `ser` with the holding register full: dropped
         if not E.en:
             u["_eng"] = g
@@ -901,7 +914,7 @@ class Chip:
                 strobe = True
             else:
                 strobe = False
-                if code == 2 and ph == ((E.per + 1) >> 1):
+                if code == 2 and ph == E.mid:
                     line = mbit
                 ph -= 1
             if strobe:
@@ -925,8 +938,8 @@ class Chip:
                         if stag == TAG_CLR:
                             crc = L.crc_init
                         elif stag == TAG_CRC:
-                            if left:
-                                S = ((crc << (32 - W)) >> 24) & 0xFF
+                            if left:          # top byte of the 8/16/24/32-bit register
+                                S = (crc >> (8 * (L.crcw >> 3))) & 0xFF
                                 crc = (crc << 8) & ((1 << W) - 1)
                             else:
                                 S = crc & 0xFF
@@ -995,7 +1008,7 @@ class Chip:
                             else:
                                 ph -= 1
                         else:
-                            ign = max((((E.per + 1) * 3) >> 2) - 1, 0)
+                            ign = E.ign
                             if not active:
                                 if edge:
                                     active, ph, qc = 1, ign, 0

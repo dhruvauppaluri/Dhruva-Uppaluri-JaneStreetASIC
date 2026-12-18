@@ -30,18 +30,26 @@
     wire       flag, event_set, ovf_set, ta_we, tb_we;
     wire [15:0] t_wdata;
 
-    setl_lane lane (
+    // a full lane (bit engine present, but off: the engine control register is
+    // never written, so the lane runs its state graph exactly as before)
+    setl_lane #(.FULL(1)) lane (
         .clk(clk), .rst_n(rst_n), .start(start), .run(started), .slot_me(slot == 1'b0),
         .in_vec(in_vec), .hflag(1'b0),
-        .cfg_msb(cfg_msb), .cfg_ctrl(7'd0), .cfg_poly(16'd0), .cfg_crc_init(16'd0), .cfg_crc_res(16'd0),
-        .host_crc_we_lo(1'b0), .host_crc_we_hi(1'b0), .crc_o(),
+        .cfg_msb(cfg_msb), .cfg_ctrl(7'd0), .cfg_poly(32'd0), .cfg_crc_init(32'd0), .cfg_crc_res(32'd0),
+        .cfg_crcw(5'd15), .host_crc_we(4'd0), .crc_o(),
         .cfg_start(cfg_start), .cfg_div(8'd0),
         .cfg_ta(cfg_ta), .cfg_tb(cfg_tb), .cfg_match(cfg_match), .cfg_mask(cfg_mask),
         .cfg_outinit(cfg_outinit),
+        .cfg_pbase(3'd0), .cfg_lbase(3'd0), .host_ptr_we_lo(1'b0), .host_ptr_we_hi(1'b0), .ptr_o(),
+        .tape_req(), .tape_we(), .tape_addr(), .tape_wdata(), .t_rd_me(1'b0), .t_rdata(8'd0),
         .fetch_req(fetch_req), .fetch_addr(fetch_addr), .rd_me(rd_me), .rd_data(q),
-        .host_push(host_push), .host_wdata(host_wdata), .host_pop(host_pop), .host_oinit_we(1'b0),
+        .tx_push(host_push), .tx_wdata(host_wdata), .rx_pop(host_pop), .host_wdata(host_wdata),
+        .host_oinit_we(1'b0),
         .rx_head(rx_head), .tx_level(tx_level), .rx_level(rx_level),
-        .slot_val(slot_val), .flag(flag), .event_set(event_set), .ovf_set(ovf_set),
+        .host_bectrl_we(1'b0), .cfg_bectrl2(8'd0), .cfg_per(16'd0), .cfg_isel(5'd0), .cfg_csel(5'd0),
+        .cfg_sync(8'd0), .cfg_smask(8'd0), .cfg_crcskip(4'd0), .cfg_idle(8'd0), .host_bstat_we(1'b0),
+        .bectrl_o(), .brdy(), .bend(), .bstat_o(),
+        .slot_val(slot_val), .slot_eff(), .flag(flag), .event_set(event_set), .ovf_set(ovf_set),
         .pc_o(pc_o), .sr_o(sr_o), .cnt_o(cnt_o),
         .ta_we(ta_we), .tb_we(tb_we), .t_wdata(t_wdata)
     );
@@ -49,7 +57,7 @@
     // the host never overfills the TX FIFO (the driver checks the level) and
     // is quiet while the chip is in reset
     // the shadow below models four queued bytes: the proofs cover hosts that keep
-    // at most four bytes in the (16-deep) TX FIFO
+    // at most four bytes in the (8-deep) TX FIFO
     always @(*) assume(!(host_push && tx_level >= 5'd4));
     always @(*) if (init) assume(!host_push && !host_pop);
 

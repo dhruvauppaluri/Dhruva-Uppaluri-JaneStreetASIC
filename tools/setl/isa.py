@@ -70,11 +70,11 @@ PINS["bend"] = 29                 # bit engine: TX drained (line idle) / RX end 
 PINS["zero"] = 30
 PINS["one"] = 31
 
-NWORDS = 512        # records per core
-NLANES = 4          # lanes per core
-NCORES = 2
-NLANES_ALL = NLANES * NCORES
-TAPE_BYTES = 2048   # tape (data memory) per core
+NWORDS = 512        # records (shared by all lanes)
+NLANES = 4          # lanes per register page (page 0: lanes 0-3, page 1: lanes 4-7)
+NLANES_ALL = 8
+NFULL = 4           # lanes 0-3 have bit engines
+TAPE_BYTES = 2048   # tape (data memory)
 
 
 def pack(**kw) -> int:
@@ -104,7 +104,7 @@ R_OMAP0 = 8          # 8..11
 R_OUTINIT = 0xC   # writing it to a stopped lane also sets the slots immediately
 R_MATCH, R_MASK, R_FIFO = 0xD, 0xE, 0xF
 
-G_CTRL = 0x80        # [0] 4-lane mode
+G_CTRL = 0x80        # [0] 4-lane mode, [1] 8-lane mode
 G_RUN = 0x81         # [3:0] run bits, 0->1 restarts a lane at START
 G_ID = 0x82
 G_VERSION = 0x83
@@ -120,7 +120,8 @@ G_SR = 0x90          # +lane
 G_CNT = 0x94         # +lane
 G_PCHI = 0x98        # [3:0] pc[8] per lane
 G_LEVEL = 0xC0       # +2*lane: [4:0] TX level, [6] event, [7] overflow; +1: [4:0] RX level
-FIFO_DEPTH = 16
+FIFO_DEPTH = 16      # RX FIFO depth of lanes 0-3 (lanes 4-7: 4)
+TX_DEPTH = 8         # TX FIFO depth of lanes 0-3 (lanes 4-7: 4)
 G_CRC = 0xA0         # +8*lane: POLY lo/hi, INIT lo/hi, RES lo/hi, CRC lo/hi (CRC is read/write)
 
 # `ld` with IMM[8] set is a special form (the SR load from IMM[7:0] is replaced):
@@ -154,8 +155,8 @@ LD_STUFF_ON, LD_STUFF_OFF = 0x132, 0x133
 LD_BE_RX, LD_BE_TX = 0x134, 0x135
 
 # Host command byte: [7:6] op, [5] no auto-increment, [1:0] page
-PAGE_A, PAGE_B, PAGE_X = 0, 1, 2        # registers: core A, core B, extended
-MPAGE_REC_A, MPAGE_REC_B, MPAGE_TAPE_A, MPAGE_TAPE_B = 0, 1, 2, 3
+PAGE_A, PAGE_B, PAGE_X = 0, 1, 2        # registers: lanes 0-3, lanes 4-7, extended
+MPAGE_REC, MPAGE_TAPE = 0, 2            # memory: records, tape
 
 # Extended page (PAGE_X): lane g (0-7) at 0x10*g
 X_BE_CTRL = 0x0    # [0] EN [1] RX [3:2] code (0 NRZ, 1 NRZI, 2 Manchester) [4] STUFF
@@ -177,11 +178,11 @@ BE_EN, BE_RX, BE_STUFF, BE_DIFF, BE_SE0, BE_HUNT = 0x01, 0x02, 0x10, 0x20, 0x40,
 BE_NRZ, BE_NRZI, BE_MANCH = 0x00, 0x04, 0x08
 BE2_EXT_RISE, BE2_EXT_FALL, BE2_CLKOUT, BE2_IDLE1, BE2_CRCINV = 0x01, 0x02, 0x04, 0x08, 0x10
 X_CRCHI = 0x80     # +8*g: POLY[31:16], INIT[31:16], RES[31:16], CRC[31:16] (little-endian)
-X_RUNALL = 0xC0    # [3:0] core A run, [7:4] core B run, written in the same clock
+X_RUNALL = 0xC0    # [7:0] run bits of all eight lanes, written in the same clock
 X_ID2 = 0xC1
 X_EVENTS = 0xC2    # [7:0] events of all lanes (read)
 X_FLAGS = 0xC3     # [7:0] flags of all lanes (read)
-X_MODE = 0xC4      # [0] core A 4-lane mode, [1] core B 4-lane mode
+X_MODE = 0xC4      # [0] 4-lane mode, [1] 8-lane mode (also G_CTRL[1:0] on page 0)
 
 CHIP_ID = 0x5E
 CHIP_VERSION = 0x02
