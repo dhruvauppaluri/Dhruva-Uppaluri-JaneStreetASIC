@@ -1,9 +1,8 @@
 /*
  * The SETL 2 core: eight lanes on a deterministic barrel (2, 4 or 8 slots),
- * a 512 x 64 record memory and a 2 KB tape.  Lanes 0-3 are full lanes (bit
- * engine, CRC up to 32 bits, 8-deep TX and 16-deep RX FIFOs); lanes 4-7 are
- * light lanes (state graph, tape and links; 16-bit CRC; 4-deep FIFOs) that run
- * in 8-lane mode.  Configuration registers that software never needs to read
+ * a 512 x 64 record memory and a 2 KB tape.  Lanes 0-1 are full lanes (bit
+ * engine, CRC up to 32 bits, 8-deep TX and 16-deep RX FIFOs); lanes 2-7 are
+ * light lanes (state graph, tape and links; 16-bit CRC; 4-deep FIFOs).  Configuration registers that software never needs to read
  * back are write-only (the read mux would cost more than it is worth).
  * Mirrors tools/setl/model.py (class Core).
  * SPDX-License-Identifier: MIT
@@ -42,7 +41,7 @@ module setl_core (
     output wire [255:0] omap_flat
 );
     localparam NL = 8;
-    localparam NFULL = 4;
+    localparam NFULL = 2;      // lanes with bit engines (tools/setl/isa.py NFULL)
 
     // ------------------------------------------------------- globals
     reg        mode4, mode8;
@@ -124,7 +123,7 @@ module setl_core (
     generate
         for (i = 0; i < NL; i = i + 1) begin : g_lane
             localparam FULL = (i < NFULL) ? 1 : 0;
-            localparam integer FI = i % 4;
+            localparam integer FI = i % NFULL;
             wire slot_me = (slot == i) && (mode8 || (mode4 && i < 4) || i < 2);
             wire [3:0] grp_flags = flag[(i & 4) +: 4];
             wire [31:0] in_vec = {1'b1, 1'b0, bend[i], brdy[i], grp_flags, flag[i ^ 4], uo_q, s2};
@@ -342,16 +341,16 @@ module setl_core (
             end
             if (we_xl && xl < NFULL) begin           // engine registers: full lanes only
                 case (reg_waddr[3:0])
-                    4'h1: c_bec2[xl[1:0]]  <= reg_wdata;
-                    4'h2: c_per[xl[1:0]][7:0]  <= reg_wdata;
-                    4'h3: c_per[xl[1:0]][15:8] <= reg_wdata;
-                    4'h4: c_isel[xl[1:0]]  <= reg_wdata[4:0];
-                    4'h5: c_csel[xl[1:0]]  <= reg_wdata[4:0];
-                    4'h6: c_sync[xl[1:0]]  <= reg_wdata;
-                    4'h7: c_smask[xl[1:0]] <= reg_wdata;
-                    4'h8: c_cskip[xl[1:0]] <= reg_wdata[3:0];
-                    4'h9: c_idle[xl[1:0]]  <= reg_wdata;
-                    4'hE: c_crcw[xl[1:0]]  <= reg_wdata[4:0];
+                    4'h1: c_bec2[xl[0]]  <= reg_wdata;
+                    4'h2: c_per[xl[0]][7:0]  <= reg_wdata;
+                    4'h3: c_per[xl[0]][15:8] <= reg_wdata;
+                    4'h4: c_isel[xl[0]]  <= reg_wdata[4:0];
+                    4'h5: c_csel[xl[0]]  <= reg_wdata[4:0];
+                    4'h6: c_sync[xl[0]]  <= reg_wdata;
+                    4'h7: c_smask[xl[0]] <= reg_wdata;
+                    4'h8: c_cskip[xl[0]] <= reg_wdata[3:0];
+                    4'h9: c_idle[xl[0]]  <= reg_wdata;
+                    4'hE: c_crcw[xl[0]]  <= reg_wdata[4:0];
                     default: ;      // 0 BE_CTRL, C/D PTR, F BE_STAT live in the lane
                 endcase
             end

@@ -55,7 +55,7 @@ line coder*. What it has not built:
 ### The bit engine: framing in the graph, the wire at the clock rate
 
 A state graph is good at framing (what comes next) and bad at the wire (what
-happens in the next 20 ns). SETL 2 gives each of lanes 0-3 a small
+happens in the next 20 ns). SETL 2 gives each of lanes 0-1 a small
 programmable SERDES that runs every clock:
 
 * TX and RX; NRZ, NRZI, Manchester; bit stuffing after N ones or N identical bits
@@ -116,7 +116,7 @@ the bit engines carrying the line rate so the slower tick of 8-lane mode costs l
 
 | | SETL 1 (submitted) | SETL 2 |
 |---|---|---|
-| lanes | 4 | 8 (4 with bit engines) |
+| lanes | 4 | 8 (2 with bit engines) |
 | SRAM macros | 2 | 3 (records + tape) |
 | cells (same Yosys script, CMOS5L typical library) | 15.8k cells, 272k µm² | 42.2k cells, 632k µm² |
 | share of the core area left by the macros | ~26 % (CI reported 24.7 %) | ~66 % |

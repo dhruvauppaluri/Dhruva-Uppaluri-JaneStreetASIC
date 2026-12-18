@@ -73,7 +73,7 @@ PINS["one"] = 31
 NWORDS = 512        # records (shared by all lanes)
 NLANES = 4          # lanes per register page (page 0: lanes 0-3, page 1: lanes 4-7)
 NLANES_ALL = 8
-NFULL = 4           # lanes 0-3 have bit engines
+NFULL = 2           # lanes 0-1 have bit engines (and 32-bit CRCs, deeper FIFOs)
 TAPE_BYTES = 2048   # tape (data memory)
 
 

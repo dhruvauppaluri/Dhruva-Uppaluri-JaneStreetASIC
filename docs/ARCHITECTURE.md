@@ -242,7 +242,7 @@ tests run unchanged). SETL 2 adds the following. Rationale and results: [SETL2.m
   (page 0) = `00` lanes 0-1, `01` lanes 0-3, `10` lanes 0-7. Tick = clk / N / (DIV+1).
   Records and tape are touched only in a lane's own slot, so the no-stall
   argument (and the formal proof) is unchanged.
-* **Full lanes 0-3**: bit engine, CRC up to 32 bits, 8-deep TX and 16-deep RX FIFO.
+* **Full lanes 0-1** (NFULL = 2; lanes 2-3 are light): bit engine, CRC up to 32 bits, 8-deep TX and 16-deep RX FIFO.
   **Light lanes 4-7**: state graph, tape and links, 16-bit CRC, 4-deep FIFOs.
 * `RUNALL` (page 2, 0xC0) starts or stops all eight lanes in one clock.
 
@@ -314,7 +314,7 @@ A tape read returns in the clock after the lane's slot, so it is always ready by
 the lane's next tick: the next state sees the byte in SR. A `ser` with the
 holding register full is dropped and sets BE_STAT[3].
 
-## Bit engine (lanes 0-3)
+## Bit engine (lanes 0-1)
 
 Runs every clock, independently of the lane's ticks, while EN is set (held in
 reset while EN is clear). While it is on it owns the lane's CRC and run counter.

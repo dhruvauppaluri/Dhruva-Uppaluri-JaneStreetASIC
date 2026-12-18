@@ -158,10 +158,10 @@ class Engine:
 class Lane:
     def __init__(self, idx):
         self.idx = idx          # global lane number 0-7
-        # lanes 0-3 are full lanes: a bit engine, a CRC of up to 32 bits, an 8-deep
-        # TX and a 16-deep RX FIFO.  Lanes 4-7 are light: state graph, tape and
-        # links, a 16-bit CRC, 4-deep FIFOs (they run in 8-lane mode).
-        self.full = idx < 4
+        # lanes 0-1 are full lanes: a bit engine, a CRC of up to 32 bits, an 8-deep
+        # TX and a 16-deep RX FIFO.  Lanes 2-7 are light: state graph, tape and
+        # links, a 16-bit CRC, 4-deep FIFOs.
+        self.full = idx < isa.NFULL
         # config
         self.msb = 0
         self.ctrl = 0

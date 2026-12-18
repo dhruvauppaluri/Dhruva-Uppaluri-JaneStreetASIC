@@ -60,9 +60,9 @@ async def test_setl2_registers_and_tapes(dut):
     await host.link(7, 3)
     assert await host.xread(7, isa.X_LINK) == 0x0B
     # the live CRC of a full lane is 32 bits wide; a light lane's is 16
-    await host.write_regs(isa.G_CRC + 8 * 2 + 6, [0x78, 0x56])
-    await host.write_regs(isa.X_CRCHI + 8 * 2 + 6, [0x34, 0x12], page=X)
-    assert await host.read_crc(2) == 0x12345678
+    await host.write_regs(isa.G_CRC + 8 * 1 + 6, [0x78, 0x56])
+    await host.write_regs(isa.X_CRCHI + 8 * 1 + 6, [0x34, 0x12], page=X)
+    assert await host.read_crc(1) == 0x12345678
     await host.write_regs(isa.G_CRC + 8 * 1 + 6, [0xCD, 0xAB], page=1)       # lane 5
     await host.write_regs(isa.X_CRCHI + 8 * 5 + 6, [0x34, 0x12], page=X)
     assert await host.read_crc(5) == 0xABCD
@@ -93,7 +93,7 @@ async def test_eight_lanes_at_once(dut):
         await host.config_lane(t, start=txs["uart_tx"], ta=b - 1, outmap=[f"uo{pins[t]}"])
         await host.config_lane(rx_of[t], start=rxs[pins[t]]["uart_rx"], ta=b - 1,
                                tb=round(1.5 * b) - 2)
-    msgs = {0: b"lane0", 1: b"LANE1", 4: b"ln4!", 5: b"LN5?"}   # lanes 4-7 have 4-deep FIFOs
+    msgs = {0: b"ln0.", 1: b"LN1:", 4: b"ln4!", 5: b"LN5?"}    # light lanes have 4-deep FIFOs
     for t, m in msgs.items():
         await host.push(t, m)
     await host.run_all(0xFF)
