@@ -139,10 +139,19 @@ test failed.
   USB FS receiver against a testbench transmitter with ±1-clock bit jitter and a
   corrupted packet; 10BASE-T TX/RX against an independent Manchester decoder and
   `zlib.crc32`; the hostless bridge; learn-and-become; protocol identification.
-* `test/test.py`: the 23 SETL 1 directed tests still pass unchanged (except
-  that a full lane's TX FIFO is now 8 deep).
-* Formal: the SymbiYosys program proofs run on the new lane RTL; the barrel
-  proof now also covers the tape port.
+* `test/test.py`: the 23 SETL 1 directed tests still pass on the SETL 2 RTL
+  (31 of 31 directed tests in all).
+* Random co-simulation (`test/test_random.py`), extended to all eight lanes, all
+  three barrel widths, random bit-engine configurations, tape traffic, links and
+  host writes to engines and the tape while lanes run: 32 seeds, about 4.2
+  million clocks, zero mismatches. Half the seeds weight the random records
+  towards the SETL 2 ops; together they hit every new op.
+* Formal: the bounded UART, SPI and I2C program proofs pass on the new lane RTL
+  (their reachability checks fail, as they must). The unbounded barrel proof
+  (PDR, whole chip, free host and pins, arbitrary memory contents) passes in
+  44 s and now also covers the tape port. Its non-vacuity witness (lane 7
+  fetching in 8-lane mode) did not finish within a 25-minute run (BMC depth 92 of
+  160). That is still open.
 
 ## 5. What is not done (honest list)
 

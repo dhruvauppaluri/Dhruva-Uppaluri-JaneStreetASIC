@@ -24,6 +24,12 @@ SEED0 = int(os.environ.get("SETL_SEED0", "1"))
 REGION = 24  # states per lane
 
 
+# SETL 2 special ops (tape, pointer, counter, bit engine hand-offs and control)
+SETL2_OPS = [0x106, 0x107, 0x10E, 0x10F, 0x110, 0x111, 0x112, 0x113, 0x114, 0x115, 0x116,
+             0x120, 0x121, 0x122, 0x123, 0x124, 0x125, 0x126, 0x128, 0x129, 0x12A,
+             0x130, 0x130, 0x131, 0x132, 0x133, 0x134, 0x135]
+
+
 def rand_record(rng, base):
     w_sel = rng.choices(range(16), weights=[8, 10, 3, 3, 1, 4, 3, 3, 3, 4, 1, 1, 1, 1, 1, 0.2])[0]
     b_sel = rng.randrange(16)
@@ -36,7 +42,9 @@ def rand_record(rng, base):
         sout_en=rng.randrange(2), sout=rng.randrange(4), sh=rng.randrange(2),
         fifo=rng.randrange(4), cnt=rng.randrange(4), tmr=rng.randrange(4),
         flag=rng.randrange(4), xop=rng.choice([0, 0, 0, 1, 2, 3]),
-        imm=rng.choice([0, 1, 2, 3, 5, 8, 0x100, 0x101, 0x102, 0x103, 0x104, 0x105, rng.randrange(512)]) if rng.random() < 0.9 else rng.randrange(16),
+        imm=(rng.choice(SETL2_OPS) if rng.random() < 0.45 else
+             rng.choice([0, 1, 2, 3, 5, 8, 0x100, 0x101, 0x102, 0x103, 0x104, 0x105, rng.randrange(512)]))
+            if rng.random() < 0.9 else rng.randrange(16),
     )
 
 
