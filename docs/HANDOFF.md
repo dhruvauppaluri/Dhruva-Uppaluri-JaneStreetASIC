@@ -1,102 +1,112 @@
-# Handoff: SETL 2 physical design (2026-12-18)
+# Handoff: SETL 2 physical design (2026-12-19)
 
 Where SETL 2 (branch `setl-x`) stands, and what the next person (or agent)
 should do. Design and rationale: [SETL2.md](SETL2.md).
 
 ## State in one paragraph
 
-The RTL is verified: the cocotb suite passes (31 tests, plus 16 random
-lockstep co-simulation seeds, 1.97M cycles, zero mismatches against
-`tools/setl/model.py`), the same suite passes on the IHP SRAM macro models
-(`make SETL_MEM=ihp`), and the formal checks pass (bounded proofs of three
-programs, unbounded barrel proof). **The layout used to fail detailed routing
-(86k violations on the first pass, ~7k still left after 48 passes); the
-changes below cut global-route overflow from 16,046 to 1,305 with no feature
-removed.** In the first full local flow with these
-changes (before the fan-out libraries) detailed routing went 45,589 ->
-24,046 -> 21,475 -> 2,689 -> 892 -> 697 -> 628 -> 589 violations in its first
-eight passes (about 6 minutes a pass at the end), where the old layout was
-still at ~7,000 after 48. The fan-out libraries (below) cut first-pass
-global-route overflow by another ~35 %; a full flow with them is the current
-candidate.
+**SETL 2 routes.** The full Tiny Tapeout flow (LibreLane 3.1.0rc1, the same
+`tt_tool.py --harden` the GDS action runs) completes locally with zero
+detailed-routing violations, LVS clean ("Circuits match uniquely"), no
+antenna violations, and timing met at all three corners (setup +0.13 ns at
+the slow corner, hold +0.035 ns at the fast corner, 48 MHz): 38.6k standard
+cells, 65 % utilization, ~13.5 mW. Nothing was cut: eight lanes, two bit
+engines, CRC on every lane, links, the 512 x 64 record memory and the 2 KB
+tape are all there. The RTL is verified: 31 cocotb tests (RTL, on the IHP
+SRAM models, and on the gate-level netlist with the real latch and clock-gate
+cells), 16 random lockstep co-simulation seeds (1.97M cycles, zero
+mismatches against `tools/setl/model.py`), and the formal proofs.
+Still to confirm: the KLayout DRC deck the Tiny Tapeout precheck runs, the
+slew/capacitance cleanup below (in a full flow when this was written), and
+the GitHub GDS job's run time against its 6-hour limit.
 
 ## What made it routable
 
 IHP CMOS5L in the Tiny Tapeout tile gives signal routing three layers: Metal2
 (vertical), Metal3 (horizontal), Metal4 (vertical). Metal3 is the only
-horizontal layer and was over capacity across the whole logic area. Every
-change below was measured on the first-pass global route (30 % derating,
-`physical/analysis/grtmap.tcl`), then confirmed by a full flow:
+horizontal layer. The old layout started detailed routing at 86k violations
+and was still at ~7k after 48 passes. Each change below was measured
+(first-pass global route with `physical/analysis/grtmap.tcl`, then full flows):
 
-| Change | Why it helps | Effect |
+| Change | Why | Effect |
 | --- | --- | --- |
-| Configuration registers are `setl_cfg` latches (1,304 bits): one integrated clock gate per register, latches instead of flip-flops plus hold muxes | the registers were 44 % of the logic area | cell area 526k -> 457k µm² |
-| `setl.sdc`: the latch D pins are false paths | a transparent latch reports zero slack; the resizer looped on all 1,304 of them | flow completes |
-| `setl.sdc`: hold clock uncertainty 0.05 ns (setup keeps 0.25 ns) | 0.25 ns on hold made the resizer add ~4,700 hold buffers (~70k µm²); jitter cannot affect a hold check, OCV is in the ±5 % derate, and the 0.1 ns hold margin stays | 4,702 -> 70 hold buffers |
-| `SYNTH_HIERARCHY_MODE: deferred_flatten` | flattening first lets ABC merge logic across lane boundaries, which smears the lanes | overflow 28k -> 19k for +5 % area |
+| Configuration registers are `setl_cfg` latches (1,304 bits): one integrated clock gate per register, latches instead of flip-flops plus hold muxes | flip-flops were 44 % of the logic area | cell area 526k -> 457k µm² |
+| `setl.sdc`: the latch D pins are false paths | a transparent latch reports zero slack; the resizer looped on all 1,304 | flow completes |
+| `setl.sdc`: hold clock uncertainty 0.05 ns (setup keeps 0.25 ns) | 0.25 ns on hold added ~4,700 hold buffers (~70k µm²); jitter cannot affect a hold check, OCV is in the ±5 % derate, the 0.1 ns hold margin stays | 4,702 -> ~70 hold buffers |
+| `SYNTH_HIERARCHY_MODE: deferred_flatten` | flattening first lets ABC merge logic across lane boundaries | overflow 28k -> 19k for +5 % area |
+| `src/lib`: liberty copies with `default_max_fanout` 32 instead of 8 | the resizer ignores `set_max_fanout` and added ~4,150 fan-out buffers | 4,150 -> 2,800 buffers, overflow -35 % |
 | One 512x64 record SRAM instead of two 512x32 | all 348 pins on one face, no channel between two facing pin rows | cleaner floorplan |
+| Tape SRAM in the top-right corner (was bottom right) | the logic between two bottom macros was a pocket open only upwards | no pocket |
+| No extra SRAM-array stripe pairs (`EXTEND_STRIPES_SRAM_ARRAY_EVERY_OTHER: false`) | the SRAM column stripes run the full tile height (they are the tile's power pins), so the extra pairs put ~25 % of Metal4 and a via stack per row into the logic above the macros | +10 % Metal4, +6 % Metal2 capacity |
+| `GRT_ADJUSTMENT` 0.15 (was 0.3) | at 0.3 the global router never reached zero overflow, and `GRT_ALLOW_CONGESTION` (tile template) parks the leftover nets anywhere, **including straight through the SRAMs**: those were the ~300-1,000 Metal4 shorts every earlier layout ended with | zero global-route overflow; detailed routing 44.5k -> 29.2k -> 26.8k -> 1,883 -> 256 -> 45 -> 31 -> 31 -> **0** |
 | Lane-local readback (each lane forms its own read byte) | the core no longer muxes every readable bit of every lane | fewer long wires |
-| `src/lib`: liberty copies with `default_max_fanout` 32 instead of 8 | the resizer ignores `set_max_fanout` and added ~4,150 fan-out buffers | 4,150 -> 2,800 buffers, overflow 17k -> 11.5k |
 
 What did **not** help, so nobody has to try it again:
 
-* Moving the SRAMs around (all three in a row; record SRAMs stacked): same
+* Moving the SRAMs around within the bottom edge, or stacking them: same
   overflow within placement noise.
-* Fencing each lane into its own region (`create_voltage_domain`-style
-  power-domain groups, `physical/analysis/regplace.py`): lanes became compact
-  but overflow went up (32k vs 8k), because the regions are dense.
-* Raising `MAX_FANOUT_CONSTRAINT`: the IHP library has `default_max_fanout : 8`,
-  and OpenSTA ignores `set_max_fanout` (hence the patched libraries).
+* Fencing each lane into its own region (power-domain groups,
+  `physical/analysis/regplace.py`): lanes became compact but overflow went up
+  (32k vs 8k), because the regions are dense.
+* `MAX_FANOUT_CONSTRAINT`: OpenSTA ignores `set_max_fanout`; the library's
+  `default_max_fanout : 8` is what counts (hence the patched copies).
 * Placement density 0.60 instead of 0.68: no clear change.
-* Giving the reset-less flip-flops (FIFO storage, record registers) a reset to
-  save their 1,280 tie cells: the tie cells are local, a reset tree to 2,500
-  more pins is not.
+* Giving the reset-less flip-flops (FIFO storage, records) a reset to save
+  their 1,280 tie cells: the tie cells are local, a reset tree is not.
 
 Where the horizontal wiring goes (`physical/analysis/spans.py`): nets spanning
-100-700 µm carry ~60 % of it; truly local nets (< 25 µm) only ~13 %.
+100-700 µm carry ~60 % of it, truly local nets (< 25 µm) ~13 %.
+`physical/analysis/drcsum.py` summarizes a detailed-routing DRC report by
+type, nets and location; that is how the through-the-SRAM routes were found.
 
-## Power grid warnings are benign
+## Power grid: the IR-drop report is off, on purpose
 
-LibreLane reports `PSM-0069` (power grid connectivity) because step 21 runs
-the check before `Project.ExtendPowerStripes` (step 22,
-`librelane_plugin_setl_pdn.py`) rebuilds the stripes over the SRAMs. After
-step 22 there are no unconnected shapes; what remains is Metal4 stripes
-overlapping the `ROUTING_OBSTRUCTIONS` over the macros and the SRAM's own VDD
-band (where VPWR is meant to connect). `physical/analysis/pgcheck.tcl`
-re-runs the check on any step's `.odb`. The submitted SETL 1 uses the same
-obstruction scheme and passed GDS.
+OpenROAD's power-grid check reports `PSM-0069` on VPWR because every VPWR
+stripe over an SRAM crosses the 6 µm gap between the macro's VDD! and
+VDDARRAY! Metal4 columns, where the LEF has an obstruction. The GDS has no
+Metal4 in that gap (only Metal3; checked with KLayout), so the stripe only
+joins VDD! to VDDARRAY!, which are both VPWR by design. VGND checks clean.
+`RUN_IRDROP_REPORT` is false because that step stops the flow on `PSM-0069`
+(it also needs `VSRC_LOC_FILES` to mean anything in a tile).
+`physical/analysis/pgcheck.tcl` re-runs the check on any `.odb`.
 
-## If it needs more margin
+## Slew and capacitance
 
-In order of cost (each measured or estimated with `hier.ys`-style Yosys runs):
+The first routed layout met timing everywhere but had ~700 cell inputs above
+the library's 2.5 ns transition limit at the slow corner (and ~90 drivers
+above 0.3 pF): placement repairs at the typical corner only, and slow-corner
+transitions are ~1.7x the typical ones. The repair targets are now 1.2 ns and
+0.2 pF with 30 % margins, and wires over 500 µm get buffers.
+
+## If it ever needs more margin
 
 1. Light-lane CRC off on lanes 4-7 (~8k µm² per lane with its configuration).
 2. Light-lane FIFOs 4 -> 2 deep (~1.5k µm² per FIFO).
-3. Eight lanes to six (~100k µm²; measured: first-pass overflow 13.7k vs 31k).
+3. Eight lanes to six (~100k µm²).
 
 ## How to iterate fast (locally, not on GitHub Actions)
 
-Locally (8-core M1 Pro, OrbStack Docker, 8 GB for the VM) the flow reaches
-global routing in about 15 minutes:
+Locally (8-core M1 Pro, OrbStack Docker, 8 GB for the VM) the whole flow
+takes about two hours, half of it detailed routing:
 
     physical/analysis/local_gds.sh          # see the script for setup
 
-Then, on any step's database (paths under `runs/wokwi/`):
+A finished run can be resumed from any step, e.g. after a signoff-only
+config change: `python -m librelane ... --run-tag wokwi --force-run-dir
+runs/wokwi --from Magic.StreamOut src/config_merged.json`.
 
-    # first-pass congestion map in ~2 minutes, no repair iterations
-    docker run --rm -e ODB=<step>/tt_um_dhruvauppaluri_setl.odb -e ADJ=0.3 -e ITERS=0 \
+On any step's database (paths under `runs/wokwi/`):
+
+    # first-pass congestion map in ~2 minutes (ITERS=50 for a full global route)
+    docker run --rm -e ODB=<step>/tt_um_dhruvauppaluri_setl.odb -e ADJ=0.15 -e ITERS=0 \
       -e RPT=/tmp/cong.rpt -v /tmp:/tmp -v $PWD:$PWD ghcr.io/librelane/librelane:3.1.0rc1 \
       openroad -exit -no_init physical/analysis/grtmap.tcl
     python3 physical/analysis/congmap.py /tmp/cong.rpt
 
-Use the post-CTS database (`38-openroad-resizertimingpostcts`) to compare
-variants. `netlab.py` and `spans.py` run with `openroad -python` and the same
-`ODB` variable.
+`netlab.py` and `spans.py` run with `openroad -python` and the same `ODB`
+variable.
 
 ## Other open items
 
 * Barrel formal proof: the 8-lane non-vacuity witness (lane 7 fetching in
   8-lane mode) did not finish (BMC depth 92 of 160 in 25 minutes).
-* Gate-level simulation of SETL 2 (CI `gl_test`) runs on the routed netlist,
-  which is the first check of the latch configuration registers with the real
-  cell models.
