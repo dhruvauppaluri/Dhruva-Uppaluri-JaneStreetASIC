@@ -16,9 +16,12 @@ tape are all there. The RTL is verified: 31 cocotb tests (RTL, on the IHP
 SRAM models, and on the gate-level netlist with the real latch and clock-gate
 cells), 16 random lockstep co-simulation seeds (1.97M cycles, zero
 mismatches against `tools/setl/model.py`), and the formal proofs.
-Still to confirm: the KLayout DRC deck the Tiny Tapeout precheck runs, the
-slew/capacitance cleanup below (in a full flow when this was written), and
-the GitHub GDS job's run time against its 6-hour limit.
+Checked on the final GDS: the PDK's KLayout DRC deck (the one the Tiny
+Tapeout precheck runs, 333 rules) and the precheck's zero-area check report
+no errors, and the 31 directed tests pass on the routed gate-level netlist
+(what the CI `gl_test` job runs). Still to confirm: the GitHub GDS job's run
+time against its 6-hour limit (locally the flow takes about two hours on 8
+cores), and the full precheck in CI.
 
 ## What made it routable
 
