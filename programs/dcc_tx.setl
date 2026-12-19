@@ -1,0 +1,37 @@
+; DCC (NMRA S-9.2) command station output for model railways.  Two outputs in
+; antiphase (slot 0 and slot 1, to an H-bridge).  A 1 is two halves of TA + 1
+; ticks (58 us), a 0 two halves of TB + 1 ticks (100 us); no half is ever
+; stretched by a decision (every branch is taken at the end of a timed half).
+; With nothing queued the track gets 1s forever (power and preamble).  A packet
+; is every byte in the TX FIFO (push it at once): at least 14 preamble 1s, then
+; each byte after a 0 bit, MSB first, then a 0, the error byte (the XOR of the
+; bytes, computed on chip) and a 1.  XOR: the CRC unit shifting left with
+; POLY = 0x0100 (CTRL = CRC | CRC_LEFT, MSB-first lane, INIT = 0) keeps the
+; running XOR in CRC[15:8].  At 48 MHz with the 2-lane barrel, DIV = 23 gives
+; 1-us ticks: TA = 57, TB = 99.
+.lane dcc_tx
+d_pre:   crc clr
+d_pc:    cnt=14
+d_p1:    set 0=1 1=0 timer=TA wait timer
+d_p2:    set 0=0 1=1 dec timer=TA wait timer             if cnt0 goto d_q1 else d_p1
+d_q1:    set 0=1 1=0 timer=TA wait timer
+d_q2:    set 0=0 1=1 timer=TA wait timer                 if txready goto d_s else d_q1
+d_s:     set 0=1 1=0 timer=TB wait timer
+d_s2:    set 0=0 1=1 pop cnt=8 timer=TB wait timer       if bit goto h1 else h0
+h1:      set 0=1 1=0 shift dec timer=TA wait timer       if cnt0 goto l1e else l1
+l1:      set 0=0 1=1 timer=TA wait timer                 if bit goto h1 else h0
+h0:      set 0=1 1=0 shift dec timer=TB wait timer       if cnt0 goto l0e else l0
+l0:      set 0=0 1=1 timer=TB wait timer                 if bit goto h1 else h0
+l1e:     set 0=0 1=1 timer=TA wait timer                 if txready goto d_s else d_es
+l0e:     set 0=0 1=1 timer=TB wait timer                 if txready goto d_s else d_es
+; ---- the error byte: the same bit states, ending in the packet end bit ----
+d_es:    set 0=1 1=0 cnt=8 timer=TB wait timer
+d_es2:   set 0=0 1=1 crc hi timer=TB wait timer          if bit goto eh1 else eh0
+eh1:     set 0=1 1=0 shift dec timer=TA wait timer       if cnt0 goto el1e else el1
+el1:     set 0=0 1=1 timer=TA wait timer                 if bit goto eh1 else eh0
+eh0:     set 0=1 1=0 shift dec timer=TB wait timer       if cnt0 goto el0e else el0
+el0:     set 0=0 1=1 timer=TB wait timer                 if bit goto eh1 else eh0
+el1e:    set 0=0 1=1 timer=TA wait timer                 goto d_end
+el0e:    set 0=0 1=1 timer=TB wait timer                 goto d_end
+d_end:   set 0=1 1=0 crc clr timer=TA wait timer
+d_end2:  set 0=0 1=1 cnt=14 timer=TA wait timer          goto d_p1

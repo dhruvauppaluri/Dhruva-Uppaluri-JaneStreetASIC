@@ -1,0 +1,21 @@
+; NEC (and other pulse-distance) infrared receiver, from a demodulator such as
+; a TSOP (active low: a burst reads 0).  Unit = TA + 1 ticks (562.5 us), TB = 2
+; units - 1: a space still high after 2 units is a 1, unless the line stays
+; high for 2 more units, which ends the frame.  Bits are shifted in LSB first;
+; each full byte goes to RX, then the end of the frame raises the host event
+; (a partial last byte is not delivered).  The leader must be low >= 12 units.
+.pin ir ui0
+.in ir
+.lane nec_rx
+r_idle:  cnt=12 wait !pin                                goto r_ld
+r_ld:    timer=TA wait timer                             if pin goto r_idle else r_ld2
+r_ld2:   dec                                             if cnt0 goto r_lh else r_ld
+r_lh:    wait pin                                        goto r_sp      ; leader over
+r_sp:    cnt=8 wait !pin                                 goto r_bit     ; first burst
+r_bit:   wait pin                                        goto r_th      ; burst over
+r_th:    timer=TB wait edge_or_timer                     if pin goto r_one else r_zero
+r_zero:  in zero shift dec                               if cnt0 goto r_push else r_bit
+r_one:   timer=TB wait edge_or_timer                     if pin goto r_end else r_one2
+r_one2:  in one shift dec                                if cnt0 goto r_push else r_bit
+r_push:  push cnt=8                                      goto r_bit
+r_end:   event                                           goto r_idle

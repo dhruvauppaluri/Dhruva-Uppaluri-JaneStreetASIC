@@ -1,0 +1,6 @@
+; Square wave on slot 0: high for TA + 1 ticks, low for TB + 1 ticks, forever.
+; IR carriers (38 kHz: 48 MHz / 2-lane barrel, TA = TB = 315), clocks for
+; peripherals, PWM.  With the lane's DIV it reaches below 1 Hz.
+.lane carrier
+k_hi:    set 0=1 timer=TA wait timer                     goto k_lo
+k_lo:    set 0=0 timer=TB wait timer                     goto k_hi

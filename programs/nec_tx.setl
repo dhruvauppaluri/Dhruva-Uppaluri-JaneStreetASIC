@@ -1,0 +1,20 @@
+; NEC infrared transmitter (envelope).  Unit = 562.5 us = TA + 1 ticks; TB = 3
+; units - 1.  A frame is 9 ms burst, 4.5 ms space, then every byte in the TX
+; FIFO LSB first (push address, ~address, command, ~command), each bit a 1-unit
+; burst followed by a 1-unit (0) or 3-unit (1) space, then a final burst; the
+; frame ends when the FIFO runs dry.  slot 0 = envelope (high = carrier on).
+; For a modulated output run carrier.setl on another lane and map both slots,
+; inverted, to one pin: the router ORs them, so the pin is low (LED on, wired
+; to VCC) only while both the envelope and the carrier are high.
+.lane nec_tx
+n_idle:  set 0=0 wait txready                            goto n_l
+n_l:     set 0=1 cnt=16
+n_l2:    dec timer=TA wait timer                         if cnt0 goto n_s else n_l2
+n_s:     set 0=0 cnt=8
+n_s2:    dec timer=TA wait timer                         if cnt0 goto n_b else n_s2
+n_b:     pop cnt=8
+n_bit:   set 0=1 timer=TA wait timer                     if bit goto n_1 else n_0
+n_1:     set 0=0 shift dec timer=TB wait timer           if cnt0 goto n_nx else n_bit
+n_0:     set 0=0 shift dec timer=TA wait timer           if cnt0 goto n_nx else n_bit
+n_nx:                                                    if txready goto n_b else n_end
+n_end:   set 0=1 timer=TA wait timer                     goto n_idle

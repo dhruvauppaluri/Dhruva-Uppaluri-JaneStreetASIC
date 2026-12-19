@@ -1,0 +1,18 @@
+; Wiegand transmitter (card readers, access control).  D0 = slot 0, D1 = slot 1,
+; idle high; a 0 is a TA + 1 tick low pulse on D0 (50 us), a 1 on D1; TB + 1
+; ticks between pulses (2 ms).  TX FIFO: [nbits, data bytes MSB first ...]
+; (26-bit: 4 bytes).  Byte boundaries come from the CRC unit run as an 8-step
+; ring (CTRL = CRC | CRC_IN, `in zero`, POLY = 0x0080, INIT = RESIDUE = 1); the
+; counter counts bits.  MSB-first lane.
+.lane wiegand_tx
+w_idle:  set 0=1 1=1 wait txready                        goto w_n
+w_n:     pop
+w_n2:    cnt sr
+w_cc:    crc clr
+w_ld:    wait txready                                    goto w_pop
+w_pop:   pop                                             if bit goto w_1 else w_0
+w_bit:                                                   if bit goto w_1 else w_0
+w_1:     set 1=0 timer=TA wait timer                     goto w_r
+w_0:     set 0=0 timer=TA wait timer                     goto w_r
+w_r:     set 0=1 1=1 in zero shift dec timer=TB wait timer   if cnt0 goto w_idle else w_chk
+w_chk:                                                   if crcok goto w_ld else w_bit

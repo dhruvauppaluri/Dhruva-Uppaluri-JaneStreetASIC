@@ -1,0 +1,27 @@
+; ARINC 429 receiver: HI and LO lines (from a line receiver), bipolar RZ.  A bit
+; is HI or LO going high; the word ends when the line stays null for TB + 1
+; ticks (> 2 bits).  Bits are shifted in LSB first, each byte goes to RX, and
+; the parity of all 32 bits is checked on chip (CTRL = CRC | CRC_IN, POLY =
+; 0x0001, INIT = 0, RESIDUE = 1: odd): a word with a parity error, or not 32
+; bits long (MATCH = 8, MASK = 0xFF: the counter is 8 again after the last
+; byte), raises the host event.  Use a full lane, or drain RX each word.
+.pin hi ui0
+.pin lo ui1
+.lane arinc429_rx
+q_idle:  crc clr
+q_c:     cnt=8
+q_f1:    in hi                                           if pin goto q_1 else q_f0
+q_f0:    in lo                                           if pin goto q_0 else q_f1
+q_1:     in one shift dec timer=TB
+q_1n:    in hi wait !pin                                 goto q_nx
+q_0:     in zero shift dec timer=TB
+q_0n:    in lo wait !pin                                 goto q_nx
+q_nx:                                                    if cnt0 goto q_push else q_w1
+q_push:  push cnt=8
+q_w1:    in hi                                           if pin goto q_1 else q_w0
+q_w0:    in lo                                           if pin goto q_0 else q_wt
+q_wt:                                                    if timer goto q_end else q_w1
+q_end:   in zero                                         if crcok goto q_len else q_bad
+q_len:   sr cnt                                           ; SR <- CNT: 8 if the word ended on a byte
+q_len2:                                                  if match goto q_idle else q_bad
+q_bad:   event                                           goto q_idle

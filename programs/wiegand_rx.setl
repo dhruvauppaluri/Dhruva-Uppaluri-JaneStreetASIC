@@ -1,0 +1,23 @@
+; Wiegand receiver: any number of bits.  Bits are shifted in MSB first; each
+; full byte goes to RX.  When no pulse comes for TB + 1 ticks the frame ends:
+; the last (partial) byte, right-aligned, then the count of missing bits
+; (8 - bits in it; 8 = none) go to RX and the host event is raised.
+; Use a full lane (16-deep RX) for 26-bit and longer frames, or drain RX.
+.pin d0 ui0
+.pin d1 ui1
+.lane wiegand_rx
+v_idle:  cnt=8
+v_w0:    in d0                                           if !pin goto v_g0 else v_w1
+v_w1:    in d1                                           if !pin goto v_g1 else v_w0
+v_g0:    in zero shift dec
+v_h0:    in d0 wait pin                                  goto v_nx
+v_g1:    in one shift dec
+v_h1:    in d1 wait pin                                  goto v_nx
+v_nx:    timer=TB                                        if cnt0 goto v_push else v_p0
+v_push:  push cnt=8
+v_p0:    in d0                                           if !pin goto v_g0 else v_p1
+v_p1:    in d1                                           if !pin goto v_g1 else v_p2
+v_p2:                                                    if timer goto v_end else v_p0
+v_end:   push
+v_end2:  sr cnt
+v_end3:  push event                                      goto v_idle

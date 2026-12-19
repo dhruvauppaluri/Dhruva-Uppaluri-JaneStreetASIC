@@ -376,3 +376,221 @@ class OneWireMaster:
             last_disc = disc
             done = disc < 0
         return roms
+
+
+# ------------------------------------------------------------------ NEC infrared
+def nec_decode(edges, unit, active=1):
+    """Pulse-distance frames from an envelope (`active` = burst level):
+    [list of bytes] per frame (LSB first)."""
+    w = Wave(edges)
+    bursts = w.pulses(active)
+    frames = []
+    i = 0
+    while i < len(bursts):
+        s, n = bursts[i]
+        if n < 12 * unit:
+            i += 1
+            continue
+        bits = []
+        j = i + 1
+        while j < len(bursts):
+            prev_end = bursts[j - 1][0] + bursts[j - 1][1]
+            space = bursts[j][0] - prev_end
+            if j == i + 1:
+                assert 6 * unit < space < 10 * unit, f"NEC leader space {space}"
+                j += 1
+                continue
+            if space > 5 * unit:
+                break
+            assert 0.6 * unit < bursts[j - 1][1] < 1.6 * unit, "NEC burst length"
+            bits.append(1 if space > 2 * unit else 0)
+            j += 1
+        nb = len(bits) // 8
+        frames.append([sum(bits[8 * k + b] << b for b in range(8)) for k in range(nb)])
+        i = j
+    return frames
+
+
+def nec_send(set_line, unit, data, active=0):
+    """BFM: an NEC frame on a demodulator-style output (active low)."""
+    idle = 1 - active
+    set_line(active)
+    yield 16 * unit
+    set_line(idle)
+    yield 8 * unit
+    for v in data:
+        for i in range(8):
+            set_line(active)
+            yield unit
+            set_line(idle)
+            yield (3 if (v >> i) & 1 else 1) * unit
+    set_line(active)
+    yield unit
+    set_line(idle)
+    yield 4 * unit
+
+
+# ------------------------------------------------------------------ DCC
+def dcc_decode(edges, one_half, zero_half):
+    """NMRA DCC from one rail: half-bit lengths -> bits -> packets
+    [(preamble_ones, [bytes...], error_byte_ok)]."""
+    w = Wave(edges)
+    halves = [w.t[i + 1] - w.t[i] for i in range(1, len(w.t) - 1)]
+    lv = [w.v[i] for i in range(1, len(w.t) - 1)]
+    bits = []
+    k = 0
+    # align on a rising edge: a bit is high half + low half
+    while k < len(halves) and lv[k] != 1:
+        k += 1
+    while k + 1 < len(halves):
+        a, b2 = halves[k], halves[k + 1]
+        tol = one_half // 20                      # 52-64 us halves around 58
+        assert abs(a - b2) <= 2, f"DCC halves differ: {a} {b2}"
+        if abs(a - one_half) <= tol:
+            bits.append(1)
+        elif abs(a - zero_half) <= tol:
+            bits.append(0)
+        else:
+            raise AssertionError(f"DCC half of {a} clocks")
+        k += 2
+    packets = []
+    i = 0
+    while i < len(bits):
+        ones = 0
+        while i < len(bits) and bits[i] == 1:
+            ones += 1
+            i += 1
+        if i >= len(bits) or ones < 10:
+            i += 1
+            continue
+        i += 1                                     # packet start bit (0)
+        data = []
+        while i + 9 <= len(bits):
+            v = 0
+            for b in bits[i:i + 8]:
+                v = (v << 1) | b
+            data.append(v)
+            i += 8
+            if bits[i] == 1:                       # packet end bit
+                break
+            i += 1
+        else:
+            break
+        x = 0
+        for v in data[:-1]:
+            x ^= v
+        packets.append((ones, data[:-1], x == data[-1]))
+    return packets
+
+
+# ------------------------------------------------------------------ Wiegand
+def wiegand_decode(d0_edges, d1_edges):
+    """[(clock, bit)] from the D0/D1 low pulses."""
+    out = [(s, 0) for s, n in Wave(d0_edges).pulses(0)]
+    out += [(s, 1) for s, n in Wave(d1_edges).pulses(0)]
+    return sorted(out)
+
+
+def wiegand26(facility, card):
+    v = (facility << 16) | card
+    hi = (v >> 12) & 0xFFF
+    lo = v & 0xFFF
+    pe = parity(hi)                 # even parity over the first 12 bits
+    po = 1 - parity(lo)             # odd parity over the last 12
+    return [pe] + [(v >> (23 - i)) & 1 for i in range(24)] + [po]
+
+
+# ------------------------------------------------------------------ ARINC 429
+def arinc_decode(hi_edges, lo_edges, gap):
+    """Words from HI/LO lines: [(value 32 bits, bit 1 = LSB)]; a word ends after
+    `gap` clocks without a bit."""
+    bits = sorted([(s, 1) for s, n in Wave(hi_edges).pulses(1)] +
+                  [(s, 0) for s, n in Wave(lo_edges).pulses(1)])
+    words, cur, last = [], [], None
+    for t, b in bits:
+        if last is not None and t - last > gap and cur:
+            words.append(cur)
+            cur = []
+        cur.append(b)
+        last = t
+    if cur:
+        words.append(cur)
+    return [sum(b << i for i, b in enumerate(wd)) if len(wd) == 32 else ("bad", len(wd))
+            for wd in words]
+
+
+def arinc_send(set_hi, set_lo, half, words):
+    for wd in words:
+        for i in range(32):
+            b = (wd >> i) & 1
+            set_hi(b)
+            set_lo(1 - b)
+            yield half
+            set_hi(0)
+            set_lo(0)
+            yield half
+        yield 8 * half
+
+
+def arinc_word(v31):
+    """Add the odd parity bit (bit 32) to a 31-bit word."""
+    v31 &= 0x7FFFFFFF
+    return v31 | ((1 - parity(v31)) << 31)
+
+
+# ------------------------------------------------------------------ MIL-STD-1553
+def m1553_decode(p_edges, half):
+    """Words from the positive line: [(sync 'cmd'|'data', 16-bit value, parity_ok)].
+    Bits are sampled in the middle of each half bit after the sync's middle edge."""
+    w = Wave(p_edges)
+    out = []
+    t = 0
+    while True:
+        # a sync: the line at one level for 3 half bits, then 3 at the other
+        e = w.next_edge(t)
+        if e is None:
+            return out
+        lvl = w.at(e)
+        nxt = w.next_edge(e)
+        if nxt is None:
+            return out
+        if not 2.5 * half <= nxt - e <= 4.5 * half:
+            t = e
+            continue
+        mid = nxt
+        kind = "cmd" if lvl == 1 else "data"
+        bits = []
+        for i in range(17):
+            a = w.at(mid + int((3 + 2 * i + 0.5) * half))
+            b2 = w.at(mid + int((3 + 2 * i + 1.5) * half))
+            assert a != b2, f"no mid-bit transition in bit {i}"
+            bits.append(a)
+        v = 0
+        for b2 in bits[:16]:
+            v = (v << 1) | b2
+        out.append((kind, v, (sum(bits) & 1) == 1))
+        t = mid + int(35.5 * half)          # before the parity bit's middle edge
+
+
+def m1553_send(set_p, set_n, half, words):
+    """BFM: contiguous words [(kind, value, bad_parity)] on P/N, then idle."""
+    def lvl(v):
+        set_p(v)
+        set_n(1 - v)
+    for kind, v, bad in words:
+        first = 1 if kind == "cmd" else 0
+        lvl(first)
+        yield 3 * half
+        lvl(1 - first)
+        yield 3 * half
+        bits = [(v >> (15 - i)) & 1 for i in range(16)]
+        par = 1 - (sum(bits) & 1)
+        bits.append(par ^ (1 if bad else 0))
+        for b in bits:
+            lvl(b)
+            yield half
+            lvl(1 - b)
+            yield half
+    set_p(0)
+    set_n(0)
+    yield 4 * half

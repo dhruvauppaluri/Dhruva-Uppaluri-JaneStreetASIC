@@ -252,3 +252,200 @@ def onewire_device(b):
     h = b.spawn((lambda: (yield from m.search()))(), "search2")
     yield b.until(b.done(h), 3_000_000, "the two-device search")
     assert sorted(h.result) == sorted([ROM_A, ROM_B]), h.result
+
+
+# ------------------------------------------------------------------ NEC infrared
+@protocol
+def ir_nec(b):
+    """NEC infrared: the envelope from lane 0, a carrier from lane 1, ANDed by
+    the pin router onto an active-low LED pin; and the NEC receiver (lane 0)
+    decoding a testbench demodulator's output."""
+    tx, txs = src("nec_tx.setl", 0)
+    cr, crs = src("carrier.setl", 16)
+    rx, rxs = src("nec_rx.setl", 24)
+    yield b.host.load_image({**tx, **cr, **rx})
+    unit = 20                                  # ticks per NEC unit
+    uc = 2 * unit
+    yield b.host.config_lane(0, start=txs["nec_tx"], ta=unit - 1, tb=3 * unit - 1,
+                             outmap=["uo0", ("uo1", "pp", True)])
+    # slot 1 of lane 0 is unused (idle 1): map the envelope (slot 0) inverted to
+    # uo1 as well, through lane 0's second mapping of the same slot value
+    yield b.host.config_lane(0, start=txs["nec_tx"], ta=unit - 1, tb=3 * unit - 1,
+                             outmap=["uo0"])
+    yield b.host.config_lane(1, start=crs["carrier"], ta=2, tb=2, outmap=[("uo1", "pp", True)])
+    t0 = b.cycle
+    yield b.host.run(0b11)
+    frame = [0x04, 0xFB, 0x18, 0xE7]
+    yield b.host.push(0, frame)
+    yield b.wait((16 + 8 + 32 * 4 + 6) * uc)
+    got = pd.nec_decode(b.la.edges("uo0", t0), uc)
+    assert got == [frame], got
+    # the carrier runs on uo1 (inverted: a 6-tick period)
+    lows = pd.Wave(b.la.edges("uo1", t0)).pulses(0)
+    assert len(lows) > 100 and all(5 <= n <= 7 for s, n in lows[1:-1]), lows[:5]
+    # receive
+    yield b.host.run(0)
+    yield b.host.config_lane(0, start=rxs["nec_rx"], ta=unit - 1, tb=2 * unit - 1)
+    b.pins.set_ui(0, 1)
+    yield b.host.run(1)
+    sent = [0x00, 0xFF, 0x45, 0xBA]
+    h = b.spawn(pd.nec_send(lambda v: b.pins.set_ui(0, v), uc, sent))
+    yield b.until(b.done(h), 200 * uc)
+    yield b.wait(6 * uc)
+    st = yield b.host.status(0)
+    assert st["rx"] == 4 and st["event"] == 1, st
+    assert list((yield b.host.pop(0, 4))) == sent
+
+
+# ------------------------------------------------------------------ DCC
+@protocol
+def dcc_railway(b):
+    """DCC command station: 1s while idle, then a packet with its error byte
+    (XOR) computed on chip, on two rails in antiphase."""
+    img, s = src("dcc_tx.setl", 0)
+    yield b.host.load_image(img)
+    one, zero = 58, 100                         # half-bit ticks (1-us ticks: real DCC)
+    yield b.host.config_lane(0, start=s["dcc_tx"], ta=one - 1, tb=zero - 1, msb=True,
+                             outmap=["uo0", "uo1"], ctrl=isa.CTRL_CRC | isa.CTRL_CRC_LEFT)
+    yield b.host.config_crc(0, poly=0x0100, init=0)
+    t0 = b.cycle
+    yield b.host.run(1)
+    yield b.wait(16 * 2 * 2 * one)
+    pkt = [0x03, 0x3F, 0x9A]                    # address 3, speed/direction
+    yield b.host.push(0, pkt)
+    yield b.wait((5 * 9) * 2 * 2 * zero + 8 * 2 * 2 * one)
+    p0 = b.la.edges("uo0", t0)
+    pk = pd.dcc_decode(p0, 2 * one, 2 * zero)
+    assert len(pk) == 1 and pk[0][1] == pkt and pk[0][2] and pk[0][0] >= 14, pk
+    w0, w1 = pd.Wave(p0), pd.Wave(b.la.edges("uo1", t0))
+    for t in range(t0 + 400, b.cycle, 37):
+        assert w0.at(t) != w1.at(t), f"rails not in antiphase at {t}"
+
+
+# ------------------------------------------------------------------ Wiegand
+@protocol
+def wiegand(b):
+    """Wiegand 26-bit: transmitter on lane 0 (uo0 = D0, uo1 = D1) and receiver
+    on lane 1 reading those pins on chip."""
+    tx, txs = src("wiegand_tx.setl", 0)
+    rx, rxs = src("wiegand_rx.setl", 16, **{".pin d0 ui0": ".pin d0 uo0", ".pin d1 ui1": ".pin d1 uo1"})
+    yield b.host.load_image({**tx, **rx})
+    pulse, gap = 10, 60
+    yield b.host.config_lane(0, start=txs["wiegand_tx"], ta=pulse - 1, tb=gap - 1, msb=True,
+                             outmap=["uo0", "uo1"], ctrl=isa.CTRL_CRC | isa.CTRL_CRC_IN)
+    yield b.host.config_crc(0, poly=0x0080, init=0x0001, residue=0x0001)
+    yield b.host.config_lane(1, start=rxs["wiegand_rx"], tb=3 * gap, msb=True)
+    t0 = b.cycle
+    yield b.host.run(0b11)
+    bits = pd.wiegand26(123, 45678)
+    padded = bits + [0] * 6
+    data = [sum(padded[8 * k + i] << (7 - i) for i in range(8)) for k in range(4)]
+    yield b.host.push(0, [26] + data[:3])
+    yield b.wait(10 * (pulse + gap) * 2)
+    yield b.host.push(0, data[3:])
+    yield b.wait(30 * (pulse + gap) * 2 + 4 * gap * 2)
+    got = pd.wiegand_decode(b.la.edges("uo0", t0), b.la.edges("uo1", t0))
+    assert [g[1] for g in got] == bits, got
+    st = yield b.host.status(1)
+    rxb = list((yield b.host.pop(1, st["rx"])))
+    # 3 full bytes, the partial byte (2 bits, right-aligned) and 8 - 2 = 6
+    assert rxb[:3] == data[:3] and (rxb[3] & 3) == (bits[24] << 1 | bits[25]) and rxb[4] == 6, rxb
+    assert st["event"] == 1
+
+
+# ------------------------------------------------------------------ ARINC 429
+@protocol
+def arinc429(b):
+    """ARINC 429: words with the odd parity added on chip (lane 0), received on
+    chip (lane 1) with the parity checked; a testbench word with bad parity
+    raises the receiver's event."""
+    tx, txs = src("arinc429_tx.setl", 0)
+    rx, rxs = src("arinc429_rx.setl", 32, **{".pin hi ui0": ".pin hi uo0", ".pin lo ui1": ".pin lo uo1"})
+    yield b.host.load_image({**tx, **rx})
+    half = 6
+    yield b.host.config_lane(0, start=txs["arinc429_tx"], ta=half - 1, tb=8 * half - 1,
+                             outmap=["uo0", "uo1"], ctrl=isa.CTRL_CRC)
+    yield b.host.config_crc(0, poly=1, init=1)
+    yield b.host.config_lane(1, start=rxs["arinc429_rx"], tb=5 * half, match=8, mask=0xFF,
+                             ctrl=isa.CTRL_CRC | isa.CTRL_CRC_IN)
+    yield b.host.config_crc(1, poly=1, init=0, residue=1)
+    t0 = b.cycle
+    yield b.host.run(0b11)
+    words = [0x1234_5678 & 0x7FFFFFFF, 0x0000_00C1, 0x7FFF_FFFF]
+    out = []
+    for wd in words:
+        yield b.host.push(0, list(wd.to_bytes(4, "little")))
+        yield b.wait(32 * 2 * half * 2 + 12 * half * 2)
+        st = yield b.host.status(1)
+        out.append(bytes((yield b.host.pop(1, st["rx"]))))
+        assert st["event"] == 0, (hex(wd), st)
+    want = [pd.arinc_word(wd) for wd in words]
+    assert [int.from_bytes(o, "little") for o in out] == want, [o.hex() for o in out]
+    dec = pd.arinc_decode(b.la.edges("uo0", t0), b.la.edges("uo1", t0), 6 * half * 2)
+    assert dec == want, dec
+    # a word with bad parity from the testbench
+    rx2, rxs2 = src("arinc429_rx.setl", 64)
+    yield b.host.run(0)
+    yield b.host.load_image(rx2)
+    yield b.host.config_lane(1, start=rxs2["arinc429_rx"], tb=5 * half, match=8, mask=0xFF,
+                             ctrl=isa.CTRL_CRC | isa.CTRL_CRC_IN)
+    yield b.host.run(0b10)
+    bad = pd.arinc_word(0x0ABCDEF) ^ (1 << 31)
+    h = b.spawn(pd.arinc_send(lambda v: b.pins.set_ui(0, v), lambda v: b.pins.set_ui(1, v),
+                              2 * half, [bad]))
+    yield b.until(b.done(h), 200 * half)
+    yield b.wait(12 * half * 2)
+    st = yield b.host.status(1)
+    assert st["rx"] == 4 and st["event"] == 1, st
+
+
+# ------------------------------------------------------------------ MIL-STD-1553
+@protocol
+def mil1553(b):
+    """MIL-STD-1553: a command word and two data words, contiguous, with odd
+    parity made on chip (lane 0), received on chip (lane 1) through P/N; then a
+    testbench word with bad parity."""
+    tx, txs = src("mil1553_tx.setl", 0)
+    rx, rxs = src("mil1553_rx.setl", 32, **{".pin p ui0": ".pin p uo0", ".pin n ui1": ".pin n uo1",
+                                            "flag0": "flag1"})
+    yield b.host.load_image({**tx, **rx})
+    half = 12
+    yield b.host.config_lane(0, start=txs["mil1553_tx"], ta=half - 1, tb=3 * half - 1, msb=True,
+                             outmap=["uo0", "uo1"], outinit=0, ctrl=isa.CTRL_CRC | isa.CTRL_CRC_LEFT)
+    yield b.host.config_crc(0, poly=0x8000, init=0x8000)
+    rxctrl = isa.CTRL_CRC | isa.CTRL_CRC_IN | isa.CTRL_CRC_LEFT
+    yield b.host.config_lane(1, start=rxs["mil1553_rx"], ta=round(1.5 * half) - 1,
+                             tb=round(2.25 * half) - 1, msb=True, ctrl=rxctrl)
+    yield b.host.config_crc(1, poly=0x8000, init=0x8000, residue=0)
+    t0 = b.cycle
+    words = [("cmd", 0x0C22), ("data", 0xBEEF), ("data", 0x0001)]
+    # the host's SPI is slower than the bus: queue the words, then start
+    yield b.host.push(0, [0x80, 0x0C, 0x22, 0x00, 0xBE, 0xEF, 0x00, 0x00])
+    yield b.host.run(0b10)
+    yield b.host.run(0b11)
+    yield b.wait(7 * half * 2)
+    yield b.host.push(0, [0x01])
+    yield b.wait(3 * 20 * 2 * half * 2 + 10 * half * 2)
+    dec = pd.m1553_decode(b.la.edges("uo0", t0), 2 * half)
+    assert [(k, v) for k, v, ok in dec] == words and all(ok for *_, ok in dec), dec
+    # contiguous: the second word's sync starts right after the first parity bit
+    st = yield b.host.status(1)
+    got = list((yield b.host.pop(1, st["rx"])))
+    want = []
+    for k, v in words:
+        want += [v >> 8, v & 0xFF, 0x80 if k == "cmd" else 0x00]
+    assert got == want, [hex(x) for x in got]
+    # the receiver on testbench pins, a word with bad parity
+    rx2, rxs2 = src("mil1553_rx.setl", 64, **{"flag0": "flag1"})
+    yield b.host.run(0)
+    yield b.host.load_image(rx2)
+    yield b.host.config_lane(1, start=rxs2["mil1553_rx"], ta=round(1.5 * half) - 1,
+                             tb=round(2.25 * half) - 1, msb=True, ctrl=rxctrl)
+    yield b.host.run(0b10)
+    h = b.spawn(pd.m1553_send(lambda v: b.pins.set_ui(0, v), lambda v: b.pins.set_ui(1, v),
+                              2 * half, [("data", 0x5A5A, True), ("cmd", 0x8001, False)]))
+    yield b.until(b.done(h), 100 * half * 2)
+    yield b.wait(4 * half * 2)
+    st = yield b.host.status(1)
+    got = list((yield b.host.pop(1, st["rx"])))
+    assert got == [0x5A, 0x5A, 0x01, 0x80, 0x01, 0x80], [hex(x) for x in got]
