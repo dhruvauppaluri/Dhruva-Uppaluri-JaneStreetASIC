@@ -155,11 +155,11 @@ test failed.
 
 ## 5. What is not done (honest list)
 
-* **No GDS yet for SETL 2.** The floorplan (`src/config.json`) places the tape at
-  the bottom of the right-hand column on the stripe pitch, at 72 % placement
-  density. It has to go through the Tiny Tapeout flow on GitHub Actions. If
-  routing congests, set `NFULL = 2` in `src/setl_core.v` and `isa.NFULL` (two bit
-  engines instead of four, about 76k µm² less).
+* **SETL 2 does not route yet.** With `NFULL = 2` it places at 61.6 %
+  utilization, but Metal3 (the only horizontal signal layer on CMOS5L) is at
+  97.7 % demand and the first detailed-routing pass ends with 86k violations.
+  The logic has to shrink or its wiring has to become local; the analysis and
+  the options are in [HANDOFF.md](HANDOFF.md).
 * **Gate-level simulation** of SETL 2 needs that GDS run.
 * The timing figures are Yosys/ABC estimates without wires; SETL 1's estimate
   (16.7 ns) closed at 20.8 ns with +1.02 ns of slack after place and route.

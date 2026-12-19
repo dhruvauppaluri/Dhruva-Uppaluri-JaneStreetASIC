@@ -7,7 +7,8 @@
 > host in the loop**, hostless protocol bridges, and **protocol identification**
 > by running competing receivers on one wire. 34k cells, 62 % placement utilization of the core
 > area beside the three SRAMs (SETL 1: 16k cells). Design, gap analysis and the honest list of what is still
-> unverified: [docs/SETL2.md](docs/SETL2.md). The text below describes SETL 1,
+> unverified: [docs/SETL2.md](docs/SETL2.md). **Physical status: does not route yet**, see
+> [docs/HANDOFF.md](docs/HANDOFF.md). The text below describes SETL 1,
 > which SETL 2 keeps register for register on lanes 0-3 (lanes 2-3 are now light
 > lanes: 4-deep FIFOs and a 16-bit CRC).
 

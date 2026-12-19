@@ -10,8 +10,8 @@
 | Directed tests | 31/31 (`test_setl2.py` 8 new + SETL 1's 23), lockstep model on every clock including every engine register |
 | Random co-sim | 32 seeds, about 4.2M clocks, 0 mismatches, all eight lanes, engines, tape and links |
 | Formal | UART/SPI/I2C program proofs pass on the new lane RTL; unbounded barrel proof passes (records and tape); its 8-lane reachability witness is still open (stopped at depth 92) |
-| Synthesis | 42.2k cells, 632k µm² (Yosys, CMOS5L typical): ~66 % of the core area beside the three SRAMs; longest logic path 12.5 ns at the slow corner without wires (SETL 1: 16.7 ns) |
-| Physical | `src/config.json`: three 512x32 macros (records left column, tape right column), density 72 %. **Not yet run through the Tiny Tapeout flow.** Fallback if routing congests: `NFULL = 2` |
+| Synthesis | `NFULL = 2`, area synthesis in the Tiny Tapeout flow: 34.4k cells, 528k µm²; placement utilization 61.6 %; +10.3 ns setup slack mid-flow (typical, 48 MHz) |
+| Physical | `src/config.json`: three 512x32 macros (records left column, tape right column), density 68 %. **Does not route**: Metal3 (the only horizontal layer) at 97.7 % demand, 86k violations after the first detailed-routing pass. Next steps: [HANDOFF.md](HANDOFF.md) |
 
 
 ## Done
