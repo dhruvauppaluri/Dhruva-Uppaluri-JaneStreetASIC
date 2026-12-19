@@ -328,6 +328,10 @@ async def test_i2c_learn_and_become(dut):
     for a, v in I2C_LUT.items():
         lut[a] = v
     await host.write_tape(0x000, bytes(lut))                     # LBASE page 0
+    # the tape SRAM powers up with random contents: clear the page the device is
+    # learned into, so registers it never saw read back as 0x00 (simulation's
+    # behavioural tape starts at zero, the SRAM model and the chip do not)
+    await host.write_tape(0x100, bytes(256))
     await host.config_lane(0, start=lns["i2c_learn"], msb=True, match=0x02, mask=0x02)
     await host.config_tape(0, pbase=1, lbase=0)                  # learned registers: page 1
     await host.config_lane(1, start=ees["i2c_eeprom"], msb=True,
