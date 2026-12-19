@@ -11,8 +11,10 @@ self-test dry run passes 5/5, and the formal checks pass in CI. **The layout
 does not route.** With `NFULL = 2` and area-oriented synthesis the design
 synthesizes to 34.4k cells / 528k µm² and places at 61.6 % utilization with
 +10.3 ns setup slack (typical corner, 48 MHz, mid-flow), but global routing
-ends with 16k overflows and the first detailed-routing pass ends with
-**86,422 violations**. The logic has to shrink (or its wiring change) before
+ends with 16k overflows and detailed routing starts at **86,422 violations**
+(first pass) and 50,185 after the second, at about 20 minutes a pass on 8 cores.
+It is converging, but from far too high a start to finish inside the GitHub
+job's 6-hour limit, if at all. The logic has to shrink (or its wiring change) before
 SETL 2 can tape out.
 
 ## Why it does not route
