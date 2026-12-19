@@ -1,0 +1,69 @@
+; SPI NOR flash served from the tape, with no host (SPI mode 0, MSB first):
+; READ (0x03) and FAST READ (0x0B, 8 dummy clocks) with a 24-bit address,
+; JEDEC ID (0x9F) and READ STATUS (0x05: 0x00, never busy).  Read data is the
+; tape from PBASE:A[7:0] on (higher address bits are ignored; a read streams on
+; through the tape, so an image can span several pages).
+; LBASE page = command table (one-hot, MSB first): 0x9F -> 0x80, 0x03 -> 0x40,
+; 0x0B -> 0x20, 0x05 -> 0x10; the 3 JEDEC ID bytes are at entries 2, 1, 0
+; (commands that never reach the table).  CS is checked while waiting for every
+; SCK edge, so a transaction can end anywhere; SCK up to clk / 20 (JEDEC ID
+; answers 4 ticks after its command byte).
+; Bits out are counted by the CRC unit as an 8-step ring (CTRL = CRC | CRC_IN,
+; POLY = 0x0080, INIT = RESIDUE = 1); the lane flag marks a JEDEC ID read.
+; MSB-first lane.  slot 0 = MISO.
+.pin cs ui0
+.pin sck ui1
+.pin mosi ui2
+.pin myflag flag0
+.lane spi_flash
+q_idle:  set 0=0 flag clr in cs wait !pin                goto q_c
+q_c:     cnt=8
+; ---- command byte ----
+c_h:     in sck                                          if pin goto c_s else c_h2
+c_h2:    in cs                                           if pin goto q_idle else c_h
+c_s:     in mosi shift dec                               if cnt0 goto c_dec else c_l
+c_l:     in sck                                          if pin goto c_l2 else c_h
+c_l2:    in cs                                           if pin goto q_idle else c_l
+c_dec:   tape lut
+c_d1:    in zero crc clr                                 if bit goto id_go else c_d2
+c_d2:    in zero shift                                   if bit goto a_c else c_d3
+c_d3:    in zero shift                                   if bit goto f_go else c_d4
+c_d4:    in zero shift                                   if bit goto st else w_cs
+; ---- 24 address bits (A[7:0] stays in SR); FAST READ sets the flag ----
+f_go:    flag set
+a_c:     cnt=24
+a_l:     in sck                                          if pin goto a_l2 else a_h
+a_l2:    in cs                                           if pin goto q_idle else a_l
+a_h:     in sck                                          if pin goto a_s else a_h2
+a_h2:    in cs                                           if pin goto q_idle else a_h
+a_s:     in mosi shift dec                               if cnt0 goto a_p else a_l
+a_p:     ptr sr
+a_f:     in myflag                                       if pin goto d_c else a_rd
+d_c:     cnt=8 flag clr                                  ; FAST READ: 8 dummy clocks
+d_l:     in sck                                          if pin goto d_l2 else d_h
+d_l2:    in cs                                           if pin goto q_idle else d_l
+d_h:     in sck                                          if pin goto d_n else d_h2
+d_h2:    in cs                                           if pin goto q_idle else d_h
+d_n:     dec                                             if cnt0 goto a_rd else d_l
+a_rd:    tape rd
+o_c:     crc clr                                         goto o_l
+; ---- the output loop: the byte in SR goes out on SCK falling edges ----
+o_l:     in sck                                          if pin goto o_l2 else o_o
+o_l2:    in cs                                           if pin goto q_idle else o_l
+o_o:     in zero out 0 shift                             if crcok goto o_nb else o_h
+o_h:     in sck                                          if pin goto o_l else o_h2
+o_h2:    in cs                                           if pin goto q_idle else o_h
+o_nb:    in myflag                                       if pin goto id_n else o_rd
+o_rd:    tape rd                                         goto o_h
+; ---- JEDEC ID: table entries 2, 1, 0 ----
+id_go:   flag set ld 2 cnt=2
+id_fl:   tape lut                                        goto o_l
+id_n:    dec                                             if cnt0 goto id_last else id_c
+id_c:    sr cnt
+id_l:    tape lut                                        goto o_h
+id_last: sr cnt
+id_l2:   tape lut
+id_l3:   flag clr                                        goto o_h
+; ---- READ STATUS: 0x00 until CS rises; other commands: wait for CS ----
+st:      set 0=0
+w_cs:    in cs wait pin                                  goto q_idle

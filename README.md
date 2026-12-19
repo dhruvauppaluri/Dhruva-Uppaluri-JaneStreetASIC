@@ -1,90 +1,77 @@
-# SETL 2: a protocol emulator chip with no CPU
+# Splice: a protocol emulator chip with no CPU
 
-> **SETL 2** (this branch) runs eight lanes, gives two of them a clock-rate bit
-> engine, and adds a 2 KB tape and lane-to-lane links. New: **USB full speed
-> (12 Mb/s) TX and RX** from 15 + 11 records, **10BASE-T TX and RX** with the
-> CRC-32 FCS on chip, an I²C device the chip **learns and then becomes with no
-> host in the loop**, hostless protocol bridges, and **protocol identification**
-> by running competing receivers on one wire. **It routes in the 8x4 tile**: the full
-> Tiny Tapeout flow completes with zero DRC errors (detailed router and the PDK's KLayout
-> deck), LVS clean and timing met at all three corners at 48 MHz; 38.6k cells at 65 %
-> utilization beside two SRAMs (SETL 1: 16k cells). How, and what did not work:
-> [docs/HANDOFF.md](docs/HANDOFF.md). Design, gap analysis and the honest list of what is
-> still unverified: [docs/SETL2.md](docs/SETL2.md). The text below describes SETL 1,
-> which SETL 2 keeps register for register on lanes 0-3 (lanes 2-3 are now light
-> lanes: 4-deep FIFOs and a 16-bit CRC).
+Splice is my entry to the Jane Street protocol emulator ASIC competition: IHP 130 nm
+through Tiny Tapeout, in an 8×4 tile.
 
+The competition asks for a chip that speaks serial protocols, including ones it was not
+designed for. Most entries put small CPUs or PIO-style threads on the chip and spend
+instructions on every bit. Splice has no CPU. A protocol is a **state graph** in SRAM, one
+64-bit record per state, and eight hardware lanes execute those graphs directly on a
+barrel that never stalls. Two lanes add a **bit engine** (a programmable SERDES at the
+clock rate: NRZ/NRZI/Manchester, bit stuffing, CRC up to 32 bits, clock recovery), all
+lanes share a 2 KB **tape** (tables, register maps, frames, captures), and **links** let
+any lane feed another, so protocols are bridged on chip. Adding a protocol means writing
+a program, not changing the silicon.
 
-SETL (Sparse Event-Transition Lanes) is my entry to the Jane Street protocol emulator ASIC
-competition. It targets the IHP 130 nm process through Tiny Tapeout, in an 8×4 tile area.
+## What it does
 
-The competition asks for a chip that can speak serial protocols, including ones it was not
-designed for. Most entries put a small CPU on the chip and emulate each protocol in
-software. SETL has no CPU. Each protocol is compiled into a state graph and stored in
-on-chip SRAM, one 64-bit word per state. Four hardware lanes run these graphs at the same
-time, and each lane changes state at most once per tick, on a fixed schedule that never
-stalls. Adding a protocol means writing a program, not changing the silicon.
+- **67 programs in 33 protocol families**, catalogued in
+  [docs/PROTOCOLS.md](docs/PROTOCOLS.md): UART (8N1, parity, auto-baud), Modbus RTU,
+  DMX512, LIN, SPI, I²C, 1-Wire, USB low and full speed, 10BASE-T (with link pulses),
+  CAN, JTAG, SWD, PS/2, WS2812, Manchester, NEC infrared, DCC, Wiegand, ARINC 429,
+  MIL-STD-1553, HDMI-CEC, MDIO, I²S, SENT, DHT22, HDLC/AX.25, RC servo, quadrature,
+  HX711, SSI and DALI.
+- **The chip becomes the device, with no host in the loop.** Served from the tape: a
+  1-Wire device that takes part in the ROM search, a SPI NOR flash (JEDEC ID, READ,
+  FAST READ), an Ethernet PHY's MDIO registers, an I²C EEPROM, a DHT22 sensor, an SSI
+  absolute encoder, a LIN responder that re-learns the bit rate from every sync field, a
+  DMX512 universe refreshed forever, an I²S sample loop, HDLC and 10BASE-T frames. It
+  can also learn an I²C device by listening and then become it.
+- **Counters without counters.** The per-lane CRC unit doubles as a 1-bit parity LFSR
+  (parity UART, ARINC 429, PS/2, MIL-STD-1553), a running XOR (DCC's error byte), an
+  8-step ring that marks byte boundaries, and a free-running LFSR whose residue ends a
+  DMX512 frame or an I²S loop after any length, so the lane's one counter stays free.
+- **Verified the same way every time.** Each protocol test drives the chip only through
+  its host port and pins, checks the pins with an independent decoder or device model,
+  and runs on the RTL with the golden model compared on every clock (every lane and
+  engine register): 31 directed tests, 24 protocol-library tests, constrained-random
+  co-simulation (16 seeds, about 2 million clocks, zero mismatches), and formal proofs
+  that the barrel never stalls a lane.
+- **It fits.** The full Tiny Tapeout flow completes in the 8×4 tile: zero DRC errors
+  (detailed router and the PDK's KLayout deck), LVS clean, timing met at all three corners
+  at 48 MHz, 38.6k cells at 65 % utilization beside two SRAM macros, and the routed
+  netlist passes the directed tests at gate level. How it was made routable:
+  [docs/HANDOFF.md](docs/HANDOFF.md).
 
-## Results
-
-- **Routed and signed off at 48 MHz.** The submitted build passes the Tiny Tapeout
-  precheck with clean LVS and no setup or hold violations at any corner (slow-corner
-  slack +1.02 ns).
-- **23 of 23 directed tests pass at gate level** on the routed netlist with the IHP SRAM
-  macro models, including USB low-speed at exactly 1.5 Mb/s.
-- **17 protocol programs**: UART TX/RX with auto-baud, SPI controller (modes 0–3) and
-  target, I²C controller, target and sniffer, JTAG, SWD, PS/2, WS2812, MODBUS RTU, CAN 2.0A
-  TX, and USB low-speed TX/RX.
-- **About 850,000 clock cycles of constrained-random co-simulation** against a
-  cycle-accurate Python model (16 seeds) with zero mismatches.
-- **Formal proofs**: an unbounded proof that the lane scheduler never stalls a lane, for any
-  program and any host traffic, plus bounded proofs of the UART, SPI and I²C programs
-  running on the lane RTL.
-
-Because protocols are programs, the chip can do things a fixed-function design can't: learn
-an unknown device's baud rate on chip; record an I²C sensor's traffic, then impersonate that
-sensor after it is unplugged; and act as an I²C controller and target at the same time.
-
-Evidence: [status and run history](docs/STATUS.md), [write-up](docs/WRITEUP.md),
-[verification](docs/VERIFICATION.md).
-
-## How it was built
-
-1. Wrote an executable spec first: a cycle-accurate Python model (`tools/setl/model.py`)
-   that the RTL must match in lockstep.
-2. Built an assembler, a host driver, and a learn-and-impersonate tool (`tools/setl/`).
-3. Wrote the SystemVerilog lanes, scheduler, pin router and SRAM interface, with test
-   benches that implement each protocol independently from its specification.
-4. Took it through RTL-to-GDS in Tiny Tapeout CI. Getting to a clean 48 MHz build took
-   several rounds: DRC errors from the SRAM macro, routing congestion after the FIFOs grew,
-   and output-pad timing paths. Each fix is recorded in [STATUS.md](docs/STATUS.md).
-
-## Status
-
-GDS is complete and the submission build is green. The chip has not been fabricated, so
-nothing here has run on silicon yet. The [bring-up plan](docs/BRINGUP.md) describes how it
-will be tested when it returns.
+The chip has not been fabricated; nothing here has run on silicon yet. The
+[bring-up plan](docs/BRINGUP.md) says how it will be tested when it returns.
 
 ## Documents
 
 | | |
 |-|-|
-| **Write-up (start here)** | [docs/WRITEUP.md](docs/WRITEUP.md) |
-| Architecture and instruction format | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
+| Protocol library (every program, its size, its tests) | [docs/PROTOCOLS.md](docs/PROTOCOLS.md) |
+| Why this design, and the field it competes in | [docs/SETL2.md](docs/SETL2.md) |
+| Architecture and the state-record format | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
 | Add a protocol in 15 minutes | [docs/TUTORIAL.md](docs/TUTORIAL.md) |
 | Verification | [docs/VERIFICATION.md](docs/VERIFICATION.md) |
+| Physical design, and how to rerun it | [docs/HANDOFF.md](docs/HANDOFF.md) |
 | Learn-and-impersonate demo | [docs/DEMO.md](docs/DEMO.md) |
 | Hardware bring-up plan | [docs/BRINGUP.md](docs/BRINGUP.md) |
 | Status and run history | [docs/STATUS.md](docs/STATUS.md) |
+| The first generation (SETL 1, submitted on `main`) | [docs/WRITEUP.md](docs/WRITEUP.md) |
 
-Code: assembler, model and host driver in `tools/setl/`; protocol programs in `programs/`;
-formal proofs in `formal/`.
+Code: assembler, golden model and host driver in `tools/setl/` (the state-graph engine
+keeps the name SETL); programs in `programs/`; RTL in `src/`; tests in `test/`; formal
+proofs in `formal/`.
 
 ## Running the tests
 
 ```sh
-cd test && make                       # directed protocol tests with the golden model in lockstep
-make COCOTB_TEST_MODULES=test_random  # constrained-random co-simulation
+cd test && make                          # all directed and protocol tests, RTL + model in lockstep
+python -m pytest test_protocols_model.py # the protocol library on the golden model alone (fast)
+make COCOTB_TEST_MODULES=test_random     # constrained-random co-simulation
+PYTHONPATH=../tools python3 -m setl.catalog > ../docs/PROTOCOLS.md   # regenerate the catalogue
 ```
 
 ## License

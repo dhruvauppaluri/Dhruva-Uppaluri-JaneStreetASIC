@@ -1,0 +1,37 @@
+; 10BASE-T transmitter with link integrity: between frames the bit engine is
+; off and the lane sends normal link pulses (NLP: TD+ high, TD- low for 3 ticks,
+; ~100 ns at 48 MHz with the 2-lane barrel) every 6 (TB + 2) + 4 ticks (16 ms
+; with TB = 65535), which is what makes a real NIC or switch show link.  HFLAG
+; sends the frame in the tape exactly as eth_tx.setl (Manchester, CRC-32 FCS).
+;   lane:   CTRL = CRC, LSB first; CRC-32: poly 0xEDB88320, init 0xFFFFFFFF, width 32
+;   engine: EN, TX, Manchester, DIFF, CRCINV, IDLE = 0
+.in brdy
+.lane eth_link
+n_idle:  be off
+n_p:     set 0=1 1=0 timer=2 wait timer
+n_q:     set 0=0 1=0 cnt=6
+n_w:     dec timer=TB wait timer                     if hflag goto f_on else n_w2
+n_w2:                                                if cnt0 goto n_p else n_w
+f_on:    be on
+        cnt=7
+pre:    ld 0x55
+        ser raw dec
+        wait pin                                    if cnt0 goto sfd else pre
+sfd:    ld 0xD5
+        ser clr                                     ; the FCS covers the bytes after the SFD
+        ptr clr
+        tape rd                                     ; the frame length...
+        cnt sr                                      ; ...lands in SR on this tick
+body:   wait pin
+        tape rd dec
+        ser                                         if cnt0 goto fcs else body
+fcs:    wait pin
+        ser crc
+        wait pin
+        ser crc
+        wait pin
+        ser crc
+        wait pin
+        ser crc
+        in bend wait pin
+done:   wait !hflag                                 goto n_idle

@@ -1,0 +1,43 @@
+; PS/2 device (keyboard or mouse): the chip drives the clock.  slot 0 = CLK,
+; slot 1 = DATA (both open-drain uio pins).  CLK low for TA + 1 ticks, high for
+; 2 (TB + 1) (~40 us each: 10-16.7 kHz).
+; Device to host: each TX FIFO byte (scan codes, mouse packets) when the host
+; is not inhibiting (CLK high): start, 8 bits LSB first, odd parity (the CRC
+; unit as a 1-bit LFSR: CTRL = CRC, POLY = 1, INIT = 1), stop; DATA changes
+; mid-way through CLK high, the host samples on the falling edge.
+; Host to device: a request to send (DATA low with CLK released) makes the
+; device clock in 8 bits, parity and stop, acknowledge (DATA low for one more
+; clock) and push the byte to RX (the host answers 0xFA etc. through TX).
+.pin clk uio0
+.pin dat uio1
+.lane ps2_dev
+v_idle:  set 0=1 1=1 crc clr in dat                      if !pin goto r_wc else v_t
+v_t:                                                     if txready goto v_c else v_idle
+v_c:     in clk                                          if pin goto t_go else v_idle
+t_go:    pop cnt=8
+t_s:     set 1=0 timer=TB wait timer                     ; start bit, CLK high
+t_sl:    set 0=0 timer=TA wait timer
+t_sh:    set 0=1 timer=TB wait timer
+t_d:     out 1 shift dec timer=TB wait timer
+t_dl:    set 0=0 timer=TA wait timer
+t_dh:    set 0=1 timer=TB wait timer                     if cnt0 goto t_p else t_d
+t_p:     crc lo out 1 timer=TB wait timer                ; odd parity
+t_pl:    set 0=0 timer=TA wait timer
+t_ph:    set 0=1 timer=TB wait timer
+t_st:    set 1=1 timer=TB wait timer                     ; stop
+t_stl:   set 0=0 timer=TA wait timer
+t_sth:   set 0=1 timer=TA wait timer                     goto v_idle
+; ---- host to device ----
+r_wc:    in clk wait pin                                 goto r_g
+r_g:     cnt=8 timer=TB wait timer
+r_l:     set 0=0 timer=TA wait timer
+r_h:     set 0=1 timer=TB wait timer
+r_s:     in dat shift dec timer=TB wait timer            if cnt0 goto r_pl else r_l
+r_pl:    set 0=0 timer=TA wait timer                     ; parity
+r_ph:    set 0=1 timer=TA wait timer
+r_stl:   set 0=0 timer=TA wait timer                     ; stop
+r_sth:   set 0=1 timer=TB wait timer
+r_ack:   set 1=0 timer=TB wait timer                     ; acknowledge
+r_al:    set 0=0 timer=TA wait timer
+r_ah:    set 0=1 1=1 timer=TA wait timer
+r_push:  push                                            goto v_idle

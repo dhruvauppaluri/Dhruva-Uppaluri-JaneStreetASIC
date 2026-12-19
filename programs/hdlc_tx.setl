@@ -1,0 +1,35 @@
+; HDLC / SDLC / AX.25 frame transmitter on the bit engine (lanes 0-1), with no
+; host in the data path: opening flag, the frame from the tape (PBASE:00 = n,
+; then n bytes), the CRC-16/X.25 FCS (complemented, LSB first) made by the
+; engine, closing flag.  The engine inserts a 0 after five 1s in the data and
+; the FCS; the program turns stuffing off around the flags (`stuff off` /
+; `stuff on`, timed on brdy).  NRZ or NRZI (AX.25) by BE_CTRL.
+;   lane:   CTRL = CRC | run length 5, LSB first; POLY = 0x8408, INIT = 0xFFFF
+;   engine: TX, NRZ or NRZI, CRCINV, idle level 1
+; Raise HFLAG to send; the program waits for HFLAG to drop.
+.in brdy
+.lane hdlc_tx
+f_idle:  wait hflag
+f_p:     ptr clr
+f_off:   stuff off
+f_f:     ld 0x7E
+f_fs:    ser clr                                         ; opening flag; the CRC restarts after it
+f_n:     tape rd
+f_c:     cnt sr wait pin                                 ; the flag is on the wire
+f_d1:    tape rd dec
+f_d1s:   ser
+f_w1:    wait pin                                        ; the flag is out, the first byte on the wire
+f_on:    stuff on
+f_dat:   wait pin                                        if cnt0 goto f_crc else f_more
+f_more:  tape rd dec
+f_ms:    ser                                             goto f_dat
+f_crc:   ser crc
+f_cw:    wait pin
+f_c2:    ser crc
+f_cw2:   wait pin
+f_cf:    ld 0x7E
+f_cfs:   ser raw
+f_cw3:   wait pin                                        ; the closing flag is on the wire
+f_off2:  stuff off
+f_end:   in bend wait pin
+f_done:  wait !hflag                                     goto f_idle

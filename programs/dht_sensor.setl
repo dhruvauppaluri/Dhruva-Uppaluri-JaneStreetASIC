@@ -1,0 +1,25 @@
+; DHT22 / AM2302 temperature and humidity sensor, served from the tape with no
+; host: answers every start pulse (the line low for more than 500 us) with
+; 80 us low, 80 us high and 40 bits (50 us low, then 26 us high for a 0 or
+; 70 us for a 1) from PBASE:00..04 (humidity, temperature, checksum), MSB
+; first.  One tick = 1 us (48 MHz, 2-lane barrel: DIV = 23).  Byte boundaries:
+; the CRC unit as an 8-step ring (CTRL = CRC | CRC_IN, POLY = 0x0080, INIT =
+; RESIDUE = 1); the counter counts the 40 bits.  slot 0 = DATA (open-drain).
+.pin dat uio0
+.in dat
+.lane dht_sensor
+h_idle:  set 0=1 wait fall                               goto h_lo
+h_lo:    timer=500 wait edge_or_timer                    if pin goto h_idle else h_rel
+h_rel:   wait pin                                        goto h_p
+h_p:     ptr clr
+h_pc:    cnt=40
+h_cc:    crc clr
+h_w:     timer=24 wait timer
+h_a:     set 0=0 timer=79 wait timer
+h_b:     set 0=1 timer=78 wait timer
+h_rd:    tape rd
+h_bit:   set 0=0 timer=49 wait timer                     if bit goto h_1 else h_0
+h_1:     set 0=1 in zero shift dec timer=69 wait timer   if cnt0 goto h_end else h_nx
+h_0:     set 0=1 in zero shift dec timer=25 wait timer   if cnt0 goto h_end else h_nx
+h_nx:                                                    if crcok goto h_rd else h_bit
+h_end:   set 0=0 timer=49 wait timer                     goto h_idle

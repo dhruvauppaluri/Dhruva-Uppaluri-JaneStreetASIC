@@ -1,0 +1,38 @@
+; Quadrature encoder emulation (A = slot 0, B = slot 1): each TX FIFO byte is
+; a move: bit 7 = direction (0 forward: A leads), bits 6..0 = steps; each step
+; is one quarter cycle (an edge on A or B) lasting TA + 1 ticks.  The phase is
+; kept by the state, so moves can follow each other in either direction.
+; Also motors' Hall/encoder feedback for testing motor controllers.
+.lane quad_enc
+q00:     set 0=0 1=0                                     if txready goto p00 else q00
+q01:     set 0=0 1=1                                     if txready goto p01 else q01
+q11:     set 0=1 1=1                                     if txready goto p11 else q11
+q10:     set 0=1 1=0                                     if txready goto p10 else q10
+p00:     pop                                             goto d00
+p01:     pop                                             goto d01
+p11:     pop                                             goto d11
+p10:     pop                                             goto d10
+d00:     cnt sr                                          goto b00
+d01:     cnt sr                                          goto b01
+d11:     cnt sr                                          goto b11
+d10:     cnt sr                                          goto b10
+; bit 7 of SR (MSB-first lane) picks the direction; cnt holds dir:steps, so
+; count down the low 7 bits by stopping at 0x80 or 0x00 (MATCH = 0, MASK = 0x7F)
+b00:     sr cnt                                          if match goto q00 else c00
+b01:     sr cnt                                          if match goto q01 else c01
+b11:     sr cnt                                          if match goto q11 else c11
+b10:     sr cnt                                          if match goto q10 else c10
+c00:     dec                                             if bit goto r00 else f00
+c01:     dec                                             if bit goto r01 else f01
+c11:     dec                                             if bit goto r11 else f11
+c10:     dec                                             if bit goto r10 else f10
+; forward: 00 -> 10 -> 11 -> 01 -> 00 (A leads B)
+f00:     set 0=1 1=0 timer=TA wait timer                 goto b10
+f10:     set 0=1 1=1 timer=TA wait timer                 goto b11
+f11:     set 0=0 1=1 timer=TA wait timer                 goto b01
+f01:     set 0=0 1=0 timer=TA wait timer                 goto b00
+; reverse: 00 -> 01 -> 11 -> 10 -> 00
+r00:     set 0=0 1=1 timer=TA wait timer                 goto b01
+r01:     set 0=1 1=1 timer=TA wait timer                 goto b11
+r11:     set 0=1 1=0 timer=TA wait timer                 goto b10
+r10:     set 0=0 1=0 timer=TA wait timer                 goto b00

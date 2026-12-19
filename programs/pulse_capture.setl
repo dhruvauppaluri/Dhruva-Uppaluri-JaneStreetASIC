@@ -1,0 +1,15 @@
+; Falling-edge-to-falling-edge interval capture, in units of TB + 1 ticks: each
+; interval's count (saturating at 255 is the host's problem) goes to RX.
+; SENT receivers: with TB + 1 = a quarter of the SENT tick, a nibble is
+; round(count / 4) - 12 and the 56-tick sync pulse calibrates the sensor's
+; clock (host.sent_decode()).  Also PWM periods, tachometers, PPM frames.
+; Use a full lane (16-deep RX) or drain RX as it fills.
+.pin in ui0
+.in in
+.lane pulse_capture
+c_w:     wait fall                                       goto c_lo
+c_lo:    cnt=0
+c_l:     inc timer=TB wait timer                         if pin goto c_h else c_l
+c_h:     inc timer=TB wait timer                         if pin goto c_h else c_end
+c_end:   sr cnt
+c_p:     push cnt=0                                      goto c_l

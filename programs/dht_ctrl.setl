@@ -1,0 +1,21 @@
+; DHT22 / AM2302 reader.  A byte pushed to TX starts a reading: the line is
+; pulled low for TA + 1 ticks (>= 1 ms; DHT11: 18 ms), released, and the
+; sensor's 40 bits are timed (a high longer than TB + 1 ticks, ~40 us, is a 1)
+; and pushed to RX as 5 bytes; the host checks the checksum.  The reading ends
+; when the line stays high for TA + 1 ticks.  MSB-first lane.
+; slot 0 = DATA (open-drain).
+.pin dat uio0
+.in dat
+.lane dht_ctrl
+k_idle:  set 0=1 wait txready                            goto k_go
+k_go:    pop set 0=0 timer=TA wait timer
+k_rel:   set 0=1 wait fall                               goto k_r1     ; sensor: 80 us low
+k_r1:    wait pin                                        goto k_r2     ; 80 us high
+k_r2:    cnt=8 wait fall                                 goto k_b      ; the first bit's low
+k_b:     wait pin                                        goto k_t
+k_t:     timer=TB wait edge_or_timer                     if pin goto k_1 else k_0
+k_0:     in zero shift dec                               if cnt0 goto k_byte else k_b
+k_1:     in one shift dec
+k_1w:    timer=TA wait edge_or_timer                     if pin goto k_idle else k_1c
+k_1c:                                                    if cnt0 goto k_byte else k_b
+k_byte:  push cnt=8                                      goto k_b

@@ -1,4 +1,7 @@
-# SETL 2: why it changed, and what changed
+# Splice (SETL 2): why it changed, and what changed
+
+Splice is the submission's name; SETL 2 is the second generation of its state-graph
+engine.  The protocol library that runs on it is catalogued in [PROTOCOLS.md](PROTOCOLS.md).
 
 SETL 1 was a good architecture with a weak hand: 4 lanes, 17 programs, about a
 quarter of the slot used, and no USB full speed or 10BASE-T.

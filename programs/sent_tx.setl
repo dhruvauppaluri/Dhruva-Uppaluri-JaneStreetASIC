@@ -1,0 +1,24 @@
+; SENT (SAE J2716) transmitter, for automotive sensors.  One SENT clock tick
+; (unit, nominally 3 us) = TA + 1 lane ticks.  A frame starts with the
+; synchronization pulse (56 units: 5 low, 51 high), then one nibble per TX
+; FIFO byte (its low 4 bits: status, data nibbles, the CRC nibble) until the
+; FIFO is empty; each nibble is 12 + v units (5 low, 7 + v high), and a final
+; 5-unit low pulse closes the last one.  v + 7 comes from a 16-entry table at
+; the start of the LBASE page (host.sent_table()), so the counter can count
+; units.  The low phase is TB + 1 ticks: TB = 5 (TA + 1) - 5 absorbs the
+; decision ticks, so every nibble is exactly (12 + v)(TA + 1) ticks.
+; slot 0 = SENT output (idle high).
+.lane sent_tx
+t_idle:  set 0=1 wait txready                            goto t_sy
+t_sy:    set 0=0 cnt=5
+t_syl:   dec timer=TA wait timer                         if cnt0 goto t_syh else t_syl
+t_syh:   set 0=1 cnt=51
+t_syh2:  dec timer=TA wait timer                         if cnt0 goto t_nb else t_syh2
+t_nb:    set 0=0 pop
+t_lut:   tape lut
+t_lo:    timer=TB wait timer
+t_hi:    set 0=1 cnt sr
+t_hil:   dec timer=TA wait timer                         if cnt0 goto t_nx else t_hil
+t_nx:                                                    if txready goto t_nb else t_end
+t_end:   set 0=0 cnt=5
+t_endl:  dec timer=TA wait timer                         if cnt0 goto t_idle else t_endl

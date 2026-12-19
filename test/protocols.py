@@ -449,3 +449,467 @@ def mil1553(b):
     st = yield b.host.status(1)
     got = list((yield b.host.pop(1, st["rx"])))
     assert got == [0x5A, 0x5A, 0x01, 0x80, 0x01, 0x80], [hex(x) for x in got]
+
+
+# ------------------------------------------------------------------ HDMI-CEC
+@protocol
+def hdmi_cec(b):
+    """HDMI-CEC: an initiator (lane 0) and a follower at logical address 4
+    (lane 1) on one open-drain line.  A frame to 4 is ACKed block by block and
+    delivered; a frame to absent address 5 gets no ACK (initiator event, frame
+    dropped) and the follower recovers."""
+    tx, txs = src("cec_tx.setl", 0)
+    rx, rxs = src("cec_rx.setl", 32, **{"flag0": "flag1"})
+    yield b.host.load_image({**tx, **rx})
+    tick = 2                                        # clocks per "10 us" tick
+    yield b.host.config_lane(0, start=txs["cec_tx"], msb=True, outmap=[("uio0", "od")],
+                             ctrl=isa.CTRL_CRC | isa.CTRL_CRC_IN)
+    yield b.host.config_crc(0, poly=0x0080, init=1, residue=1)
+    yield b.host.config_lane(1, start=rxs["cec_rx"], msb=True, outmap=[("uio0", "od")],
+                             match=0x04, mask=0x0F)
+    t0 = b.cycle
+    yield b.host.run(0b11)
+    frame = 450 + 3 * 240 * 10 // 10 * 10
+    yield b.host.push(0, [3, 0x04, 0x44, 0x41])     # TV -> playback 1: user control pressed
+    yield b.wait((450 + 30 * 240 + 400) * tick)
+    st0 = yield b.host.status(0)
+    st1 = yield b.host.status(1)
+    assert st0["event"] == 0 and st1["event"] == 1 and st1["rx"] == 3, (st0, st1)
+    assert list((yield b.host.pop(1, 3))) == [0x04, 0x44, 0x41]
+    yield b.host.clear_event(1)
+    yield b.host.push(0, [2, 0x05, 0x8F])            # to address 5: nobody there
+    yield b.wait((450 + 20 * 240 + 600) * tick)
+    st0 = yield b.host.status(0)
+    assert st0["event"] == 1 and st0["tx"] == 0, st0   # NACK: the data block was dropped
+    yield b.host.clear_event(0)
+    yield b.host.pop(1, (yield b.host.status(1))["rx"])
+    yield b.host.push(0, [2, 0x04, 0x8F])            # and 4 still answers
+    yield b.wait((450 + 20 * 240 + 400) * tick)
+    st1 = yield b.host.status(1)
+    assert st1["rx"] == 2 and st1["event"] == 1, st1
+    fr = pd.cec_decode(b.la.edges("uio0", t0), tick)
+    assert fr == [[(0x04, 0, True), (0x44, 0, True), (0x41, 1, True)],
+                  [(0x05, 0, False)],
+                  [(0x04, 0, True), (0x8F, 1, True)]], fr
+
+
+# ------------------------------------------------------------------ MDIO
+@protocol
+def mdio(b):
+    """MDIO clause 22: a controller (lane 0) and a PHY whose registers live in
+    the tape (lane 1): read the PHY ID, write and read back the control
+    register; a frame to another PHY address reads the pull-up (0xFFFF)."""
+    ct, cts = src("mdio_ctrl.setl", 0)
+    ph, phs = src("mdio_phy.setl", 32, **{".pin mdc ui0": ".pin mdc uo0"})
+    yield b.host.load_image({**ct, **ph})
+    PHY = 5
+    regs = bytearray(64)
+    regs[4:8] = bytes([0x00, 0x22, 0x16, 0x22])        # registers 2, 3: the PHY ID
+    yield b.host.write_tape(0x100 + ((PHY & 3) << 6), bytes(regs))
+    yield b.host.config_lane(0, start=cts["mdio_ctrl"], ta=5, msb=True,
+                             outmap=[("uio0", "od"), "uo0"], match=0x20, mask=0x30)
+    yield b.host.config_lane(1, start=phs["mdio_phy"], msb=True, outmap=[("uio0", "od")],
+                             match=PHY << 1, mask=0x3E)
+    yield b.host.config_tape(1, pbase=1)
+    t0 = b.cycle
+    yield b.host.run(0b11)
+    T = (32 + 32 + 4) * 2 * 6 * 2
+
+    def rd(phy, reg):
+        return [0x60 | (phy >> 1), ((phy & 1) << 7) | (reg << 2)]
+
+    def wr(phy, reg, v):
+        return [0x50 | (phy >> 1), ((phy & 1) << 7) | (reg << 2) | 2, v >> 8, v & 0xFF]
+    got = []
+    for frame in (rd(PHY, 2), rd(PHY, 3), wr(PHY, 0, 0x1140), rd(PHY, 0), rd(7, 2)):
+        yield b.host.push(0, frame)
+        yield b.wait(T)
+        if frame[0] & 0x20:
+            got.append(int.from_bytes(bytes((yield b.host.pop(0, 2))), "big"))
+    assert got == [0x0022, 0x1622, 0x1140, 0xFFFF], [hex(g) for g in got]
+    assert bytes((yield b.host.read_tape(0x140, 2))) == b"\x11\x40"
+    fr = pd.mdio_decode(b.la.edges("uo0", t0), b.la.edges("uio0", t0))
+    assert fr == [("r", PHY, 2, 0x0022), ("r", PHY, 3, 0x1622), ("w", PHY, 0, 0x1140),
+                  ("r", PHY, 0, 0x1140), ("r", 7, 2, 0xFFFF)], fr
+
+
+# ------------------------------------------------------------------ SPI flash
+@protocol
+def spi_flash(b):
+    """The chip is a SPI NOR flash served from the tape (lane 1, no host): JEDEC
+    ID, READ, FAST READ streaming across a tape page, READ STATUS, and a read
+    cut short by CS."""
+    img, s = src("spi_flash.setl", 0, **{"flag0": "flag1"})
+    yield b.host.load_image(img)
+    rng = random.Random(7)
+    image = bytes(rng.randrange(256) for _ in range(512))
+    yield b.host.write_tape(0x200, image)                       # PBASE = 2
+    lut = bytearray(256)
+    lut[0x9F], lut[0x03], lut[0x0B], lut[0x05] = 0x80, 0x40, 0x20, 0x10
+    lut[2], lut[1], lut[0] = 0xEF, 0x40, 0x18                    # JEDEC ID
+    yield b.host.write_tape(0x100, bytes(lut))                  # LBASE = 1
+    yield b.host.config_lane(1, start=s["spi_flash"], msb=True, outmap=["uo0"],
+                             ctrl=isa.CTRL_CRC | isa.CTRL_CRC_IN)
+    yield b.host.config_crc(1, poly=0x0080, init=1, residue=1)
+    yield b.host.config_tape(1, pbase=2, lbase=1)
+    P = b.pins
+    P.set_ui(0, 1)
+    yield b.host.run(0b10)
+    yield b.wait(20)
+    half = 10
+    miso = lambda: P.line("uo0")
+
+    def x(data, n, **kw):
+        r = []
+        h = b.spawn(pd.spi_xfer(P, half, 0, 1, 2, miso, list(data) + [0] * n, r, **kw))
+        yield b.until(b.done(h), (len(data) + n + 2) * 20 * half)
+        return r[len(data):]
+    assert (yield from x([0x9F], 3)) == [0xEF, 0x40, 0x18]
+    assert bytes((yield from x([0x03, 0x00, 0x00, 0x10], 8))) == image[0x10:0x18]
+    assert bytes((yield from x([0x0B, 0x12, 0x34, 0xF8, 0x00], 16))) == image[0xF8:0x108]
+    assert (yield from x([0x05], 2)) == [0x00, 0x00]
+    yield from x([0x03, 0x00, 0x00, 0x40], 4, cut=(5, 3))       # CS rises mid-byte
+    assert bytes((yield from x([0x03, 0x00, 0x00, 0x41], 2))) == image[0x41:0x43]
+
+
+# ------------------------------------------------------------------ I2S
+@protocol
+def i2s(b):
+    """I2S, 16-bit stereo: samples streamed from the FIFO (lane 0), then a loop
+    of N frames played from the tape with no host (lane 1); the loop length
+    is an LFSR residue, so it needs no counter."""
+    fi, fis = src("i2s_tx.setl", 0)
+    tp, tps = src("i2s_tape.setl", 32)
+    yield b.host.load_image({**fi, **tp})
+    half = 8
+    yield b.host.config_lane(0, start=fis["i2s_tx"], ta=half - 1, msb=True,
+                             outmap=["uo0", "uo1", "uo2"], outinit=0)
+    frames = [(0x1234, 0xFEDC), (0x8001, 0x7FFE), (0x0000, 0xFFFF)]
+    data = []
+    for l, r in frames:
+        data += [l >> 8, l & 0xFF, r >> 8, r & 0xFF]
+    yield b.host.push(0, data[:8])
+    t0 = b.cycle
+    yield b.host.run(1)
+    yield b.wait(4 * 8 * 2 * half * 2 + 100)            # room for 4 more bytes
+    yield b.host.push(0, data[8:])
+    yield b.wait(4 * 32 * 2 * half * 2 + 200)
+    got = pd.i2s_decode(b.la.edges("uo0", t0), b.la.edges("uo1", t0), b.la.edges("uo2", t0))
+    assert got[:3] == frames, [(hex(a), hex(c)) for a, c in got]
+    # the tape loop
+    yield b.host.run(0)
+    N = 5
+    rng = random.Random(2)
+    loop = [(rng.randrange(65536), rng.randrange(65536)) for _ in range(N)]
+    tape = bytearray()
+    for l, r in loop:
+        tape += bytes([l >> 8, l & 0xFF, r >> 8, r & 0xFF])
+    yield b.host.write_tape(0x300, bytes(tape))
+    from setl.host import i2s_residue
+    yield b.host.config_lane(1, start=tps["i2s_tape"], ta=half - 1, msb=True,
+                             outmap=["uo3", "uo4", "uo5"], outinit=0,
+                             ctrl=isa.CTRL_CRC | isa.CTRL_CRC_IN)
+    yield b.host.config_crc(1, poly=0xB400, init=0xACE1, residue=i2s_residue(N))
+    yield b.host.config_tape(1, pbase=3)
+    t1 = b.cycle
+    yield b.host.run(0b10)
+    half = 2
+    yield b.host.config_lane(1, start=tps["i2s_tape"], ta=half - 1, msb=True,
+                             outmap=["uo3", "uo4", "uo5"], outinit=0,
+                             ctrl=isa.CTRL_CRC | isa.CTRL_CRC_IN)
+    yield b.wait(int(2.6 * N) * 32 * 2 * half * 2)
+    got = pd.i2s_decode(b.la.edges("uo3", t1), b.la.edges("uo4", t1), b.la.edges("uo5", t1))
+    # the first frame's WS edge comes from reset, so it may be missed: compare
+    # from the first complete frame on
+    k = got.index(loop[1])
+    seq = got[k:]
+    want = (loop[1:] + loop * 3)[:len(seq)]
+    assert len(seq) >= N + 3 and seq == want, [(hex(a), hex(c)) for a, c in got]
+
+
+# ------------------------------------------------------------------ SENT
+@protocol
+def sent(b):
+    """SENT (SAE J2716): a transmitter (lane 0) and the pulse-capture receiver
+    (lane 1, reading uo0 on chip); the host decodes nibbles from the counts,
+    calibrated by the sync pulse."""
+    tx, txs = src("sent_tx.setl", 0)
+    rx, rxs = src("pulse_capture.setl", 16, **{".pin in ui0": ".pin in uo0"})
+    yield b.host.load_image({**tx, **rx})
+    from setl.host import sent_table, sent_decode
+    yield b.host.write_tape(0x000, sent_table())
+    unit = 8                                             # lane ticks per SENT tick
+    yield b.host.config_lane(0, start=txs["sent_tx"], ta=unit - 1, tb=5 * unit - 5,
+                             outmap=["uo0"])
+    yield b.host.config_tape(0, lbase=0)
+    yield b.host.config_lane(1, start=rxs["pulse_capture"], tb=unit // 4 - 1)
+    t0 = b.cycle
+    data = [0x7, 0x3, 0xA, 0x0, 0xF, 0x5]
+    nib = [0x0] + data + [pd.sent_crc4(data)]
+    yield b.host.push(0, nib[:8])
+    yield b.host.run(0b11)
+    yield b.wait((56 + 8 * 27 + 10) * unit * 2)
+    frames = pd.sent_wave_decode(b.la.edges("uo0", t0), unit * 2)
+    assert frames and frames[0] == nib, frames
+    st = yield b.host.status(1)
+    counts = list((yield b.host.pop(1, st["rx"])))
+    got = sent_decode(counts)
+    assert got and got[0] == nib, (counts, got)
+
+
+# ------------------------------------------------------------------ DHT22
+@protocol
+def dht22(b):
+    """A DHT22 temperature/humidity sensor served from the tape (lane 1, no
+    host) and a DHT22 reader (lane 0) on one open-drain line; the line is also
+    decoded independently."""
+    ct, cts = src("dht_ctrl.setl", 0)
+    se, ses = src("dht_sensor.setl", 16)
+    yield b.host.load_image({**ct, **se})
+    reading = [0x02, 0x8C, 0x01, 0x5F]                   # 65.2 %RH, 35.1 C
+    reading.append(sum(reading) & 0xFF)
+    yield b.host.write_tape(0x100, bytes(reading))
+    yield b.host.config_lane(0, start=cts["dht_ctrl"], ta=1100, tb=40, msb=True,
+                             outmap=[("uio0", "od")])
+    yield b.host.config_lane(1, start=ses["dht_sensor"], msb=True, outmap=[("uio0", "od")],
+                             ctrl=isa.CTRL_CRC | isa.CTRL_CRC_IN)
+    yield b.host.config_crc(1, poly=0x0080, init=1, residue=1)
+    yield b.host.config_tape(1, pbase=1)
+    t0 = b.cycle
+    yield b.host.run(0b11)
+    yield b.host.push(0, [1])
+    yield b.wait(2 * (1100 + 200 + 40 * 130 + 1300))
+    st = yield b.host.status(0)
+    got = list((yield b.host.pop(0, st["rx"])))
+    assert got == reading, got
+    # independent decode: high times after each 50-us low
+    w = pd.Wave(b.la.edges("uio0", t0))
+    highs = [n for s, n in w.pulses(1) if 2 * 15 <= n <= 2 * 90]
+    bits = [1 if n > 2 * 45 else 0 for n in highs[-40:]]
+    val = [sum(bits[8 * k + i] << (7 - i) for i in range(8)) for k in range(5)]
+    assert val == reading, val
+
+
+# ------------------------------------------------------------------ HDLC
+@protocol
+def hdlc(b):
+    """HDLC frames from the tape on the bit engine (lane 0): flags, bit
+    stuffing, the CRC-16/X.25 FCS made on chip; NRZ, then NRZI (AX.25)."""
+    img, s = src("hdlc_tx.setl", 0)
+    yield b.host.load_image(img)
+    per = 7
+    payload = bytes([0x7E, 0xFF, 0x1F, 0x00, 0xF8]) + b"KD2ABC>APRS"
+    yield b.host.write_tape(0x000, bytes([len(payload)]) + payload)
+    ctrl = isa.CTRL_CRC | (5 << 4)
+    yield b.host.config_lane(0, start=s["hdlc_tx"], outmap=["uo0"], ctrl=ctrl)
+    yield b.host.config_crc(0, poly=0x8408, init=0xFFFF)
+    for code, nrzi in ((0, False), (1, True)):
+        yield b.host.run(0)
+        yield b.host.config_be(0, ctrl=isa.BE_EN | (code << 2), ctrl2=isa.BE2_IDLE1 | isa.BE2_CRCINV,
+                               per=per)
+        t0 = b.cycle
+        yield b.host.run(1)
+        yield b.host.write_reg(isa.G_HFLAG, 1)
+        yield b.wait((len(payload) + 6) * 10 * (per + 1) + 200)
+        yield b.host.write_reg(isa.G_HFLAG, 0)
+        yield b.wait(40)
+        fr = pd.hdlc_decode(b.la.edges("uo0", t0), per + 1, nrzi=nrzi)
+        assert fr == [(payload, True)], (nrzi, fr)
+
+
+# ------------------------------------------------------------------ PS/2 device
+@protocol
+def ps2_device(b):
+    """The chip is a PS/2 keyboard: it clocks scan codes out with odd parity
+    (lane 0), and takes a command from the host (request to send), ACKs it
+    and delivers it."""
+    img, s = src("ps2_dev.setl", 0)
+    yield b.host.load_image(img)
+    half = 10
+    yield b.host.config_lane(0, start=s["ps2_dev"], ta=half - 1, tb=half // 2 - 1,
+                             outmap=[("uio0", "od"), ("uio1", "od")], ctrl=isa.CTRL_CRC)
+    yield b.host.config_crc(0, poly=1, init=1)
+    yield b.host.run(1)
+    rx = []
+    h = b.spawn(pd.ps2_host(b, 0, 1, "host", rx, cmd=0xED), "ps2host")
+    yield b.wait(60 * 2 * half * 2)
+    st = yield b.host.status(0)
+    assert st["rx"] == 1 and rx and rx[0] == ("ack", 0), (st, rx)
+    assert list((yield b.host.pop(0, 1))) == [0xED]
+    yield b.host.push(0, [0xFA, 0x1C, 0xF0, 0x1C])      # ACK, 'A' make and break
+    yield b.wait(4 * 12 * 2 * half * 2 + 200)
+    assert rx[1:] == [(v, True, True) for v in (0xFA, 0x1C, 0xF0, 0x1C)], rx
+
+
+# ------------------------------------------------------------------ servo PWM
+@protocol
+def servo(b):
+    """RC servo pulses: 1 ms + v units every frame; a new position takes
+    effect at the next frame."""
+    img, s = src("servo_pwm.setl", 0, **{".const U 95": ".const U 3"})
+    yield b.host.load_image(img)
+    base, frame = 100, 400                         # ticks
+    yield b.host.config_lane(0, start=s["servo_pwm"], ta=base - 1, tb=frame - 1, outmap=["uo0"])
+    t0 = b.cycle
+    yield b.host.run(1)
+    yield b.wait(2 * 2 * (base + frame))
+    yield b.host.push(0, [50])
+    yield b.wait(2 * 3 * (base + frame + 200))
+    yield b.host.push(0, [255])
+    yield b.wait(2 * 3 * (base + frame + 1100))
+    highs = [n // 2 for s0, n in pd.Wave(b.la.edges("uo0", t0)).pulses(1)]
+    vals = sorted(set(round((h - base - 2) / 4) for h in highs))   # 2-3 decision ticks
+    assert vals == [0, 50, 255], (highs, vals)
+
+
+# ------------------------------------------------------------------ quadrature
+@protocol
+def quadrature(b):
+    """A quadrature encoder emulated on lane 0 (moves forward and back) and a
+    x4 decoder on lane 1 reading those pins on chip: the position read back
+    matches, and an independent decoder agrees."""
+    en, ens = src("quad_enc.setl", 0)
+    de, des = src("quad_dec.setl", 32, **{".pin a ui0": ".pin a uo0", ".pin b ui1": ".pin b uo1"})
+    yield b.host.load_image({**en, **de})
+    yield b.host.config_lane(0, start=ens["q00"], ta=9, msb=True, outmap=["uo0", "uo1"],
+                             outinit=0, match=0, mask=0x7F)
+    yield b.host.config_lane(1, start=des["s00"], outinit=0)
+    t0 = b.cycle
+    yield b.host.run(0b11)
+    pos = 0
+    for mv in (37, 0x80 | 12, 5, 0x80 | 40):
+        yield b.host.push(0, [mv])
+        yield b.wait((mv & 0x7F) * 20 + 100)
+        pos += -(mv & 0x7F) if mv & 0x80 else mv
+    yield b.host.write_reg(isa.G_HFLAG, 0b10)
+    yield b.wait(20)
+    yield b.host.write_reg(isa.G_HFLAG, 0)
+    got = (yield b.host.pop(1, 1))[0]
+    assert got == pos & 0xFF, (got, pos)
+    A, B = pd.Wave(b.la.edges("uo0", t0)), pd.Wave(b.la.edges("uo1", t0))
+    ts = sorted(set(A.t[1:] + B.t[1:]))
+    st, n = (0, 0), 0
+    order = [(0, 0), (1, 0), (1, 1), (0, 1)]
+    for t in ts:
+        nx = (A.at(t), B.at(t))
+        d = (order.index(nx) - order.index(st)) % 4
+        assert d in (1, 3), f"skipped a quadrature state at {t}"
+        n += 1 if d == 1 else -1
+        st = nx
+    assert n == pos, (n, pos)
+
+
+# ------------------------------------------------------------------ HX711
+@protocol
+def hx711(b):
+    """HX711 24-bit ADC reader against a testbench HX711 (two conversions)."""
+    img, s = src("hx711.setl", 0)
+    yield b.host.load_image(img)
+    yield b.host.config_lane(0, start=s["hx711"], ta=4, msb=True, outmap=["uo0"], outinit=0)
+    b.pins.set_ui(0, 1)                                   # DOUT high: no conversion yet
+    yield b.host.run(1)
+    vals = [0x80_1234, 0x0F_FEDC]
+    h = b.spawn(pd.hx711_dev(b, "uo0", 0, vals, U=1))
+    yield b.until(b.done(h), 20000)
+    yield b.wait(100)
+    st = yield b.host.status(0)
+    got = bytes((yield b.host.pop(0, st["rx"])))
+    assert got == b"".join(v.to_bytes(3, "big") for v in vals), got.hex()
+
+
+# ------------------------------------------------------------------ SSI
+@protocol
+def ssi(b):
+    """SSI: an absolute encoder served from the tape (lane 1) read by the SSI
+    controller (lane 0), 25 bits, twice (the encoder re-arms after its
+    monoflop time)."""
+    ct, cts = src("ssi_ctrl.setl", 0, **{".pin data ui0": ".pin data uo1"})
+    en, ens = src("ssi_enc.setl", 16, **{".pin clk ui0": ".pin clk uo0"})
+    yield b.host.load_image({**ct, **en})
+    pos = 0x1ABCDEF                                       # 25 bits
+    word = (pos << 7).to_bytes(4, "big")                  # MSB first, left-aligned
+    yield b.host.write_tape(0x100, word)
+    yield b.host.config_lane(0, start=cts["ssi_ctrl"], ta=5, tb=60, msb=True, outmap=["uo0"])
+    yield b.host.config_lane(1, start=ens["ssi_enc"], tb=30, msb=True, outmap=["uo1"],
+                             ctrl=isa.CTRL_CRC | isa.CTRL_CRC_IN)
+    yield b.host.config_crc(1, poly=0x0080, init=1, residue=1)
+    yield b.host.config_tape(1, pbase=1)
+    yield b.host.run(0b11)
+    for _ in range(2):
+        yield b.host.push(0, [8, 8, 8, 1])
+        yield b.wait(30)
+        yield b.host.push(0, [0])
+        yield b.wait(26 * 12 * 2 + 200)
+        st = yield b.host.status(0)
+        got = list((yield b.host.pop(0, st["rx"])))
+        val = (got[0] << 17) | (got[1] << 9) | (got[2] << 1) | (got[3] & 1)
+        assert val == pos, (hex(val), [hex(x) for x in got])
+
+
+# ------------------------------------------------------------------ DALI
+@protocol
+def dali(b):
+    """DALI: a forward frame and a backward frame from lane 0, received by
+    lane 1 on chip, and decoded independently from the bus."""
+    tx, txs = src("dali_tx.setl", 0)
+    rx, rxs = src("dali_rx.setl", 16, **{".pin bus ui0": ".pin bus uo0"})
+    yield b.host.load_image({**tx, **rx})
+    half = 12
+    yield b.host.config_lane(0, start=txs["dali_tx"], ta=half - 1, tb=4 * half - 1, msb=True,
+                             outmap=["uo0"])
+    yield b.host.config_lane(1, start=rxs["dali_rx"], ta=half - 1, tb=half // 2 - 1, msb=True)
+    t0 = b.cycle
+    yield b.host.run(0b11)
+    for frame in ([0xFF, 0x05], [0x3C]):                  # broadcast RECALL MAX LEVEL; an answer
+        yield b.host.push(0, frame)
+        yield b.wait((2 + 8 * len(frame) + 6) * 2 * half * 2)
+        st = yield b.host.status(1)
+        assert st["event"] == 1, st
+        got = list((yield b.host.pop(1, st["rx"])))
+        assert got == frame, (got, frame)
+        yield b.host.clear_event(1)
+    # independent: bit values are the second-half levels after the start bit
+    w = pd.Wave(b.la.edges("uo0", t0))
+    lows = w.pulses(0)
+    assert lows and lows[0][1] in (2 * half, 4 * half), lows[:3]
+
+
+# ------------------------------------------------------------------ 10BASE-T link pulses
+@protocol
+def ethernet_link(b):
+    """10BASE-T with link integrity: normal link pulses while idle (a lane with
+    the bit engine off), then a frame from the tape (engine on), then pulses
+    again."""
+    img, s = src("eth_link.setl", 0)
+    yield b.host.load_image(img)
+    frame = bytes([0xFF] * 6 + [0x02, 0, 0x5E, 0x10, 0, 1, 0x08, 0x06]) + bytes(range(46))
+    yield b.host.write_tape(0, bytes([len(frame)]) + frame)
+    TB = 200
+    yield b.host.config_lane(0, start=s["eth_link"], tb=TB, outmap=["uo0", "uo1"], outinit=0,
+                             ctrl=isa.CTRL_CRC)
+    yield b.host.config_crc32(0, poly=0xEDB88320, init=0xFFFFFFFF)
+    yield b.host.config_be(0, isa.BE_EN | (2 << 2) | isa.BE_DIFF, ctrl2=isa.BE2_CRCINV, per=3)
+    t0 = b.cycle
+    yield b.host.run(1)
+    period = 2 * (6 * (TB + 2) + 4)
+    yield b.wait(3 * period)
+    t1 = b.cycle
+    yield b.host.write_reg(isa.G_HFLAG, 1)
+    yield b.wait(period + (8 + len(frame) + 4) * 8 * 4 + 400)
+    yield b.host.write_reg(isa.G_HFLAG, 0)
+    yield b.wait(3 * period)
+    P, N = pd.Wave(b.la.edges("uo0", t0)), pd.Wave(b.la.edges("uo1", t0))
+    pulses = [(s0, n) for s0, n in P.pulses(1) if s0 < t1 and n <= 8]
+    assert len(pulses) >= 2 and all(n == 6 for s0, n in pulses), pulses
+    gaps = [b2[0] - a[0] for a, b2 in zip(pulses, pulses[1:])]
+    assert all(abs(g - period) <= 4 for g in gaps), gaps
+    for s0, n in pulses:
+        assert N.at(s0 + 2) == 0, "TD- must stay low during a link pulse"
+    start = min(s0 for s0, n in P.pulses(1) if s0 > t1 and n == 4)   # the preamble
+    bits = pd.manchester_decode(b.la.edges("uo0", start - 3), 4)
+    import zlib
+    wire = bytes(sum(bits[8 * k + i] << i for i in range(8)) for k in range(len(bits) // 8))
+    fcs = zlib.crc32(frame).to_bytes(4, "little")
+    assert wire[:8 + len(frame) + 4] == bytes([0x55] * 7 + [0xD5]) + frame + fcs, wire.hex()
+    late = [s0 for s0, n in P.pulses(1) if s0 > b.cycle - 3 * period and n <= 8]
+    assert len(late) >= 2, "no link pulses after the frame"

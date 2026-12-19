@@ -54,6 +54,47 @@ designed to run on the gate-level netlist (`GATES=yes`), where the lockstep mode
 switched off automatically. Every directed program fits in 64 words, so the fallback
 netlist runs the same suite.
 
+## 2b. The protocol library (`test/protocols.py`)
+
+Every program added for Splice has a test in `test/protocols.py`, written once and
+run two ways: on the golden model alone (`pytest test/test_protocols_model.py`, about a
+minute for all of them) and on the RTL under cocotb with the golden model in lockstep
+(`test_protocols.py`, part of the default `make`). A test is a generator that drives
+the chip through `test/protobench.py`: host operations, device models written as
+generators (a 1-Wire master and devices, a PS/2 host, an HX711, a SPI controller...),
+and a logic analyzer that records every pin change. Transmitters are checked after the
+fact by decoders in `test/protodec.py` that work on those edge lists and share nothing
+with the programs (UART with parity, DMX512, LIN, NEC, DCC, Wiegand, ARINC 429,
+MIL-STD-1553, HDMI-CEC, MDIO, I²S, SENT with its CRC-4, HDLC with NRZI, de-stuffing and
+the X.25 FCS, Manchester).
+
+| test | checks |
+|---|---|
+| `uart_parity` | 8E1 and 8O1 on light lanes: parity bits on the wire, a corrupted parity bit raising the receiver's event |
+| `dmx512` | a 300-slot universe from the tape, break and MAB lengths, continuous refresh, and the on-chip receiver's capture equal to the source |
+| `lin_bus` | commander and responder on one open-drain bus; a published response, a frame for another node, and a testbench commander 9 % slow that the responder follows (learned TA read back) |
+| `onewire_controller` | reset/presence, READ ROM against a device model, the Maxim CRC-8 equal to 0 on chip |
+| `onewire_device` | the chip as a device: READ ROM, MATCH ROM + READ SCRATCHPAD, silence when another ROM is matched, and the ROM search finding it beside a second device |
+| `ir_nec` | an NEC frame's envelope, the carrier lane ANDed onto one pin, and the receiver decoding a testbench demodulator |
+| `dcc_railway` | preamble, packet bytes and the on-chip XOR error byte; the two rails in antiphase at every sample |
+| `wiegand` | a 26-bit frame with parity bits, received on chip including the partial last byte and the bit count |
+| `arinc429` | three words with odd parity added on chip, received with parity checked; a bad-parity word raising the event |
+| `mil1553` | a command word and two contiguous data words, odd parity; the receiver's word and status bytes; a bad-parity word flagged |
+| `hdmi_cec` | a frame to the follower ACKed per block, a frame to an absent address NACKed and dropped, recovery |
+| `mdio` | PHY ID reads, a write landing in the tape, a read from another PHY address returning the pull-up |
+| `spi_flash` | JEDEC ID, READ, FAST READ across a tape page, READ STATUS, a read cut short by CS |
+| `i2s` | stereo frames from the FIFO; a 5-frame loop from the tape repeating exactly |
+| `sent` | sync, status, data and CRC-4 nibbles on the wire; the pulse-capture lane's counts decoded back |
+| `dht22` | the sensor served from the tape read by the reader lane, and decoded independently |
+| `hdlc` | flags, bit stuffing and the X.25 FCS, NRZ and NRZI |
+| `ps2_device` | a host-to-device command ACKed and delivered; scan codes with odd parity |
+| `servo` | pulse widths for three positions, changed at frame boundaries |
+| `quadrature` | moves in both directions; the on-chip decoder's position and an independent decoder agree; no skipped states |
+| `hx711` | two 24-bit conversions from a device model |
+| `ssi` | a 25-bit position from the encoder lane to the controller lane, twice |
+| `dali` | forward and backward frames, received on chip |
+| `ethernet_link` | link-pulse width, period and polarity while idle, a frame with its FCS, pulses again after it |
+
 ## 3. Constrained-random co-simulation (`test/test_random.py`)
 
 Each seed generates random 64-bit records for all four lanes (24 states each, all

@@ -1,0 +1,50 @@
+; HDMI-CEC follower: receives every frame on the bus, pushes each block's byte
+; to RX and raises the host event at the end of a frame (EOM = 1).  It ACKs the
+; blocks of frames sent to its logical address (MATCH = address, MASK = 0x0F:
+; the header's low nibble), by pulling the ACK bit low until 1.5 ms; it never
+; ACKs broadcast or other frames.  Ticks of 10 us (as cec_tx.setl).  MSB-first
+; lane.  slot 0 = CEC (open-drain uio pin).
+.pin cec uio0
+.in cec
+.pin myflag flag0
+.const T34 339      ; start bit: low at least 3.4 ms...
+.const T05 49       ; ...and released by 3.9 ms
+.const TS 104       ; sample 1.05 ms after each falling edge
+.const TAK 149      ; ACK: hold low until 1.5 ms
+.const TTO 299      ; no next block within 3 ms: the frame was abandoned
+.lane cec_rx
+f_idle:  set 0=1 flag clr wait fall                      goto f_st
+f_st:    timer=T34 wait edge_or_timer                    if pin goto f_idle else f_st2
+f_st2:   timer=T05 wait edge_or_timer                    if pin goto f_sth else f_idle
+f_sth:   cnt=8 wait fall                                 goto hb
+; ---- header block ----
+hb:      timer=TS wait timer
+hs:      shift dec                                       if cnt0 goto hd else hn
+hn:      wait pin                                        goto hf
+hf:      wait fall                                       goto hb
+hd:      push                                            if match goto hd1 else hd2
+hd1:     flag set                                        goto eo
+hd2:                                                     goto eo
+; ---- EOM and ACK of any block ----
+eo:      wait pin                                        goto eof
+eof:     wait fall                                       goto eos
+eos:     timer=TS wait timer                             if pin goto eo1 else eo0
+eo0:     wait pin                                        goto ak_w0
+ak_w0:   wait fall                                       goto ak0
+ak0:     in myflag                                       if pin goto ak0d else ak0n
+ak0d:    set 0=0 timer=TAK wait timer                    goto ak0r
+ak0r:    set 0=1 cnt=8 wait pin                          goto db_f
+ak0n:    cnt=8 wait pin                                  goto db_f
+eo1:     wait pin                                        goto ak_w1
+ak_w1:   wait fall                                       goto ak1
+ak1:     in myflag                                       if pin goto ak1d else ak1n
+ak1d:    set 0=0 timer=TAK wait timer                    goto ak1r
+ak1r:    set 0=1 event wait pin                          goto f_idle
+ak1n:    event wait pin                                  goto f_idle
+; ---- data blocks ----
+db_f:    timer=TTO wait edge_or_timer                    if pin goto f_idle else db
+db:      timer=TS wait timer
+ds:      shift dec                                       if cnt0 goto dd else dn
+dn:      wait pin                                        goto df
+df:      wait fall                                       goto db
+dd:      push                                            goto eo

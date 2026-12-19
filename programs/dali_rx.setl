@@ -1,0 +1,18 @@
+; DALI receiver (forward or backward frames).  The start bit's rising middle
+; edge starts a frame; then each bit is sampled a quarter bit after its middle
+; edge (the second half is the bit value) and the receiver resynchronises on
+; every middle edge.  Each full byte goes to RX; when no middle edge comes the
+; frame is over: the host event is raised.  TA = half bit - 1, TB = quarter
+; bit - 1.  MSB-first lane.
+.pin bus ui0
+.in bus
+.lane dali_rx
+r_idle:  cnt=8 wait fall                                 goto r_st      ; start bit, first half
+r_st:    wait rise                                       goto r_sk      ; its middle edge
+r_sk:    timer=TA wait timer                             ; skip past the start bit
+r_sk2:   timer=TB wait timer                             goto r_e
+r_q:     timer=TB wait timer
+r_s:     shift dec timer=TA wait timer                   if cnt0 goto r_p else r_e  ; sample, skip to 1.25 bit
+r_p:     push cnt=8
+r_e:     timer=TA wait edge_or_timer                     if timer goto r_end else r_q
+r_end:   event                                           goto r_idle

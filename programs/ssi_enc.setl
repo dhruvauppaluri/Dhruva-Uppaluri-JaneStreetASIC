@@ -1,0 +1,16 @@
+; SSI absolute encoder, served from the tape with no host: the first falling
+; CLK edge latches, then each rising edge puts the next bit of the position
+; (PBASE:00 on, MSB first) on DATA; when CLK stays high for TB + 1 ticks the
+; transfer is over.  Bytes are counted by the CRC unit as an 8-step ring
+; (CTRL = CRC | CRC_IN, POLY = 0x0080, INIT = RESIDUE = 1).  MSB-first lane.
+; slot 0 = DATA (idle high).
+.pin clk ui0
+.in clk
+.lane ssi_enc
+e_idle:  set 0=1 crc clr wait fall                       goto e_lat
+e_lat:   ptr clr
+e_rd:    tape rd
+e_r:     wait rise                                       goto e_o
+e_o:     in zero out 0 shift                             if crcok goto e_nb else e_f
+e_nb:    tape rd
+e_f:     timer=TB wait edge_or_timer                     if pin goto e_idle else e_r

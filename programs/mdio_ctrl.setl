@@ -1,0 +1,38 @@
+; MDIO (IEEE 802.3 clause 22) controller: Ethernet PHY management.
+; slot 0 = MDIO (open-drain uio pin with a pull-up), slot 1 = MDC.  MDC half
+; period = TA + 1 ticks (2.5 MHz: TA = 9 at 48 MHz, 2 lanes).  MSB-first lane.
+; Write: push [0x50 | phy >> 1, (phy & 1) << 7 | reg << 2 | 0b10, data_hi, data_lo]
+;        (ST = 01, OP = 01, PHYAD, REGAD, TA = 10, data).
+; Read:  push [0x60 | phy >> 1, (phy & 1) << 7 | reg << 2]  (OP = 10); the PHY's
+;        16 bits come back in RX as two bytes.  32 preamble 1s first.
+; MATCH = 0x20, MASK = 0x30 (OP = 10: a read).
+.pin mdio uio0
+.in mdio
+.lane mdio_ctrl
+x_idle:  set 0=1 1=0 wait txready                        goto x_pre
+x_pre:   cnt=32
+x_p0:    set 1=0 timer=TA wait timer
+x_p1:    set 1=1 dec timer=TA wait timer                 if cnt0 goto x_h else x_p0
+x_h:     pop cnt=8                                       if match goto r1_0 else w_0
+; ---- write: send every queued byte (the host queues 4) ----
+w_0:     set 1=0 out 0 timer=TA wait timer
+w_1:     set 1=1 shift dec timer=TA wait timer           if cnt0 goto w_n else w_0
+w_n:                                                     if txready goto w_ld else x_end
+w_ld:    pop cnt=8                                       goto w_0
+; ---- read: 8 + 6 header bits, turnaround, 16 bits in ----
+r1_0:    set 1=0 out 0 timer=TA wait timer
+r1_1:    set 1=1 shift dec timer=TA wait timer           if cnt0 goto r2_ld else r1_0
+r2_ld:   pop cnt=6
+r2_0:    set 1=0 out 0 timer=TA wait timer
+r2_1:    set 1=1 shift dec timer=TA wait timer           if cnt0 goto ta_0 else r2_0
+ta_0:    set 0=1 1=0 timer=TA wait timer                 ; release MDIO
+ta_1:    set 1=1 timer=TA wait timer
+ta_2:    set 1=0 timer=TA wait timer
+ta_3:    set 1=1 cnt=8 timer=TA wait timer
+d1_0:    set 1=0 timer=TA wait timer
+d1_1:    set 1=1 shift dec timer=TA wait timer           if cnt0 goto d1_p else d1_0
+d1_p:    push cnt=8
+d2_0:    set 1=0 timer=TA wait timer
+d2_1:    set 1=1 shift dec timer=TA wait timer           if cnt0 goto d2_p else d2_0
+d2_p:    push
+x_end:   set 0=1 1=0 timer=TA wait timer                 goto x_idle

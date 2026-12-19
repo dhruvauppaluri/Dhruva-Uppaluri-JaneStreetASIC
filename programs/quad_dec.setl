@@ -1,0 +1,37 @@
+; Quadrature decoder: counts A/B edges (x4) up (A leads) or down in an 8-bit
+; position; raising HFLAG pushes the position to RX (the host lowers HFLAG
+; again).  Each state polls A, B and HFLAG in turn, so an edge is seen within
+; 3 ticks.  Start it with A = B = 0 (or set START to the matching state).
+.pin a ui0
+.pin b ui1
+.lane quad_dec
+s00:     cnt=0
+s00a:    in a                                            if pin goto u10 else s00b
+s00b:    in b                                            if pin goto d01 else s00h
+s00h:                                                    if hflag goto r00 else s00a
+s10a:    in a                                            if !pin goto d00 else s10b
+s10b:    in b                                            if pin goto u11 else s10h
+s10h:                                                    if hflag goto r10 else s10a
+s11a:    in a                                            if !pin goto u01 else s11b
+s11b:    in b                                            if !pin goto d10 else s11h
+s11h:                                                    if hflag goto r11 else s11a
+s01a:    in a                                            if pin goto d11 else s01b
+s01b:    in b                                            if !pin goto u00 else s01h
+s01h:                                                    if hflag goto r01 else s01a
+; forward 00 -> 10 -> 11 -> 01 -> 00; reverse the other way
+u10:     inc                                             goto s10a
+u11:     inc                                             goto s11a
+u01:     inc                                             goto s01a
+u00:     inc                                             goto s00a
+d01:     dec                                             goto s01a
+d00:     dec                                             goto s00a
+d10:     dec                                             goto s10a
+d11:     dec                                             goto s11a
+r00:     sr cnt                                          goto q00
+q00:     push wait !hflag                                goto s00a
+r10:     sr cnt                                          goto q10
+q10:     push wait !hflag                                goto s10a
+r11:     sr cnt                                          goto q11
+q11:     push wait !hflag                                goto s11a
+r01:     sr cnt                                          goto q01
+q01:     push wait !hflag                                goto s01a

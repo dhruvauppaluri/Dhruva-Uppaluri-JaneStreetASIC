@@ -1,0 +1,44 @@
+; HDMI-CEC initiator.  One tick = 10 us (48 MHz, 2-lane barrel, DIV = 239); the
+; times are in ticks.  slot 0 = CEC (open-drain uio pin).  TX FIFO: [n, header,
+; data ...] with n blocks (the header counts).  Start bit (3.7 ms low, 4.5 ms in
+; all), then per block 8 bits MSB first, EOM (1 on the last block) and the ACK
+; bit, which the initiator sends as a 1: a follower that accepts pulls it low.
+; A directly addressed block left high (NACK) raises the host event and drops
+; the rest of the frame; for broadcast frames a high ACK is the normal case
+; (the host reads the event as "no one rejected").  Bit counting: the CRC unit
+; as an 8-step ring (CTRL = CRC | CRC_IN, `in zero`, POLY = 0x0080, INIT =
+; RESIDUE = 1); the counter counts blocks.  MSB-first lane.
+.pin cec uio0
+.const TSTL 369     ; start bit low 3.7 ms
+.const TSTH 79      ; ... high 0.8 ms
+.const T1L 59       ; 1: low 0.6 ms
+.const T1H 179      ;    high 1.8 ms
+.const T0L 149      ; 0: low 1.5 ms
+.const T0H 89       ;    high 0.9 ms
+.const TSMP 44      ; ACK: from 0.6 ms to the 1.05 ms sample
+.const TREST 134    ; ... to the end of the 2.4 ms bit
+.lane cec_tx
+e_idle:  set 0=1 wait txready                            goto e_n
+e_n:     pop
+e_n2:    cnt sr
+e_cc:    crc clr
+e_st:    set 0=0 timer=TSTL wait timer
+e_st2:   set 0=1 timer=TSTH wait timer
+e_blk:   pop dec
+e_bit:                                                   if bit goto e_1 else e_0
+e_1:     set 0=0 timer=T1L wait timer                    goto e_1h
+e_1h:    set 0=1 in zero shift timer=T1H wait timer      if crcok goto e_eom else e_bit
+e_0:     set 0=0 timer=T0L wait timer                    goto e_0h
+e_0h:    set 0=1 in zero shift timer=T0H wait timer      if crcok goto e_eom else e_bit
+e_eom:                                                   if cnt0 goto m1 else m0
+m1:      set 0=0 timer=T1L wait timer                    goto m1h
+m1h:     set 0=1 timer=T1H wait timer                    goto e_ak
+m0:      set 0=0 timer=T0L wait timer                    goto m0h
+m0h:     set 0=1 timer=T0H wait timer                    goto e_ak
+e_ak:    set 0=0 timer=T1L wait timer
+e_ak2:   set 0=1 timer=TSMP wait timer
+e_ak3:   in cec                                          if pin goto e_nak else e_ok
+e_ok:    timer=TREST wait timer                          if cnt0 goto e_idle else e_blk
+e_nak:   event timer=TREST wait timer                    goto e_fl
+e_fl:                                                    if cnt0 goto e_idle else e_fl2
+e_fl2:   pop dec                                         goto e_fl

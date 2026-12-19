@@ -1,0 +1,54 @@
+; MDIO PHY (clause 22 target) whose 32 registers live in the tape, with no host:
+; reads are served from it, writes land in it.  MDIO = open-drain uio pin, MDC
+; an input; bits are sampled on MDC rising edges and driven after them.
+; MATCH = phy << 1, MASK = 0x3E.  Register r of PHY address p is the 16-bit
+; word at PBASE:((p & 3) << 6 | r << 1) (high byte first).  MSB-first lane.
+; slot 0 = MDIO.
+.pin mdio uio0
+.pin mdc ui0
+.lane mdio_phy
+; ---- sync: a 0 after at least 2 sampled 1s is the start of ST (01) ----
+y_idle:  set 0=1 cnt=2
+y_one:   in mdc wait rise                                goto y_o1
+y_o1:    in mdio                                         if pin goto y_o2 else y_idle
+y_o2:    dec                                             if cnt0 goto y_more else y_one
+y_more:  in mdc wait rise                                goto y_m1
+y_m1:    in mdio                                         if pin goto y_more else y_st1
+y_st1:   ld 0                                            ; ST bit 0 seen
+y_st2:   in mdc wait rise                                goto y_st3
+y_st3:   in mdio                                         if pin goto y_op else y_idle
+y_op:    cnt=8                                           ; OP (2), PHYAD (5), REGAD[4]
+y_b:     in mdc wait rise                                goto y_bs
+y_bs:    in mdio shift dec                               if cnt0 goto y_chk else y_b
+y_chk:                                                   if match goto y_ours else y_idle
+y_ours:  cnt=4                                           if bit goto rd_reg else wr_reg
+; ---- read ----
+rd_reg:  in mdc wait rise                                goto rd_rs
+rd_rs:   in mdio shift dec                               if cnt0 goto rd_p else rd_reg
+rd_p:    in zero shift                                   ; SR = phy[1:0], reg, 0
+rd_p2:   ptr sr
+rd_t1:   in mdc wait rise                                goto rd_t2      ; TA bit 1: Z
+rd_t2:   set 0=0 tape rd                                 ; TA bit 2: we drive 0
+rd_t3:   cnt=8 in mdc wait rise                          goto rd_o
+rd_o:    out 0 shift dec                                 if cnt0 goto rd_lo else rd_b
+rd_b:    in mdc wait rise                                goto rd_o
+rd_lo:   tape rd                                         ; the low byte
+rd_lo2:  cnt=8 in mdc wait rise                          goto rd_o2
+rd_o2:   out 0 shift dec                                 if cnt0 goto rd_end else rd_b2
+rd_b2:   in mdc wait rise                                goto rd_o2
+rd_end:  in mdc wait rise                                goto y_idle     ; release after the last bit
+; ---- write ----
+wr_reg:  in mdc wait rise                                goto wr_rs
+wr_rs:   in mdio shift dec                               if cnt0 goto wr_p else wr_reg
+wr_p:    in zero shift
+wr_p2:   ptr sr
+wr_t1:   in mdc wait rise                                goto wr_t2      ; TA: 1
+wr_t2:   in mdc wait rise                                goto wr_t3      ; TA: 0
+wr_t3:   cnt=8
+wr_b:    in mdc wait rise                                goto wr_s
+wr_s:    in mdio shift dec                               if cnt0 goto wr_w1 else wr_b
+wr_w1:   tape wr
+wr_c2:   cnt=8
+wr_b2:   in mdc wait rise                                goto wr_s2
+wr_s2:   in mdio shift dec                               if cnt0 goto wr_w2 else wr_b2
+wr_w2:   tape wr                                         goto y_idle

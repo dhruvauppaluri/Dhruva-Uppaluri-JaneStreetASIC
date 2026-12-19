@@ -1,0 +1,18 @@
+; DALI (IEC 62386) lighting-control transmitter: Manchester at 1200 bit/s, half
+; bit = TA + 1 ticks (416.7 us).  Every byte in the TX FIFO is one frame byte
+; (forward frames: 2 bytes; DALI-2 device frames: 3; backward: 1), MSB first,
+; after a start bit; 2 stop bits (TB + 1 ticks of idle high) close the frame
+; when the FIFO is empty.  A 1 is low then high, a 0 high then low.
+; slot 0 = bus (to the interface; idle high).  MSB-first lane.
+.lane dali_tx
+x_idle:  set 0=1 wait txready                            goto st_a
+st_a:    set 0=0 timer=TA wait timer
+st_b:    set 0=1 pop cnt=8 timer=TA wait timer           if bit goto x1a else x0a
+x1a:     set 0=0 shift dec timer=TA wait timer           if cnt0 goto x1e else x1b
+x1b:     set 0=1 timer=TA wait timer                     if bit goto x1a else x0a
+x0a:     set 0=1 shift dec timer=TA wait timer           if cnt0 goto x0e else x0b
+x0b:     set 0=0 timer=TA wait timer                     if bit goto x1a else x0a
+x1e:     set 0=1 timer=TA wait timer                     if txready goto x_nb else x_stop
+x0e:     set 0=0 timer=TA wait timer                     if txready goto x_nb else x_stop
+x_nb:    pop cnt=8                                       if bit goto x1a else x0a
+x_stop:  set 0=1 timer=TB wait timer                     goto x_idle

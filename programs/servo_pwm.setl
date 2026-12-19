@@ -1,0 +1,14 @@
+; RC servo / ESC pulse output: every frame a pulse of TA + 1 ticks (1.0 ms)
+; plus v units of IMM U + 1 ticks (v from the last TX FIFO byte; 255 units =
+; +1.0 ms at 4-us units), then low for TB + 1 ticks (the rest of the 20 ms).
+; Pushing a byte changes the position at the next frame.  Run one lane per
+; servo, or the same program on several lanes.  slot 0 = PWM.
+.const U 95           ; one unit: 96 ticks = 4 us at 24 MHz lane ticks
+.lane servo_pwm
+s_go:    set 0=0 ld 0
+s_frame: set 0=1 timer=TA wait timer                     if txready goto s_new else s_v
+s_new:   pop
+s_v:     cnt sr
+s_z:                                                     if cnt0 goto s_lo else s_u
+s_u:     dec timer=U wait timer                          if cnt0 goto s_lo else s_u
+s_lo:    set 0=0 timer=TB wait timer                     goto s_frame

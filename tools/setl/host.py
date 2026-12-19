@@ -230,3 +230,30 @@ def lfsr_after(steps, poly, init, width=16):
 def dmx_residue(slots, poly=0xB400, init=0xACE1):
     """RESIDUE for dmx_tx.setl sending a start code and `slots` slots."""
     return lfsr_after(8 * (slots + 1), poly, init)
+
+
+def i2s_residue(frames, poly=0xB400, init=0xACE1):
+    """RESIDUE for i2s_tape.setl looping `frames` stereo frames."""
+    return lfsr_after(28 * frames - 7, poly, init)
+
+
+def sent_table():
+    """The 16-entry nibble table of sent_tx.setl: v -> v + 7 high units."""
+    return bytes(v + 7 for v in range(16))
+
+
+def sent_decode(counts, per_tick=4):
+    """Nibbles from pulse_capture.setl counts (units of 1/per_tick SENT tick):
+    the frame after each synchronization pulse, scaled by that pulse."""
+    out, cur, scale = [], None, None
+    for c in counts:
+        if 50 * per_tick <= c <= 62 * per_tick:          # sync: 56 ticks
+            if cur:
+                out.append(cur)
+            cur, scale = [], 56.0 / c
+            continue
+        if cur is not None:
+            cur.append(round(c * scale) - 12)
+    if cur:
+        out.append(cur)
+    return out

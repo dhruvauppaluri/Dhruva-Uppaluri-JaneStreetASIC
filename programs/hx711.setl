@@ -1,0 +1,20 @@
+; HX711 24-bit load-cell ADC reader: when DOUT falls (a conversion is ready),
+; 24 PD_SCK pulses (high and low for TA + 1 ticks each) read it MSB first
+; (sampled as the clock falls), the 3 bytes go to RX, and a 25th pulse selects
+; channel A, gain 128 for the next conversion.  slot 0 = PD_SCK.  MSB-first lane.
+.pin dout ui0
+.in dout
+.lane hx711
+x_w:     set 0=0 cnt=8 wait !pin                         goto A_h
+A_h:     set 0=1 timer=TA wait timer
+A_s:     set 0=0 shift dec timer=TA wait timer           if cnt0 goto A_p else A_h
+A_p:     push cnt=8
+B_h:     set 0=1 timer=TA wait timer
+B_s:     set 0=0 shift dec timer=TA wait timer           if cnt0 goto B_p else B_h
+B_p:     push cnt=8
+C_h:     set 0=1 timer=TA wait timer
+C_s:     set 0=0 shift dec timer=TA wait timer           if cnt0 goto C_p else C_h
+C_p:     push
+x_g:     set 0=1 timer=TA wait timer
+x_g2:    set 0=0 timer=TA wait timer
+x_q:     wait pin                                        goto x_w        ; DOUT high again

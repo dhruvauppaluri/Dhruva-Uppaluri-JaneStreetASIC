@@ -19,7 +19,7 @@ class Wave:
 
     def next_edge(self, t, level=None):
         """First edge strictly after t (to `level` if given): its clock, or None."""
-        i = bisect.bisect_right(self.t, t)
+        i = max(bisect.bisect_right(self.t, t), 1)      # t[0] is the starting level, not an edge
         while i < len(self.t):
             if level is None or self.v[i] == level:
                 return self.t[i]
@@ -594,3 +594,276 @@ def m1553_send(set_p, set_n, half, words):
     set_p(0)
     set_n(0)
     yield 4 * half
+
+
+# ------------------------------------------------------------------ HDMI-CEC
+def cec_decode(edges, tick):
+    """CEC frames from the bus: [[(byte, eom, ack_low)]] (tick = clocks per 10 us)."""
+    w = Wave(edges)
+    lows = w.pulses(0)
+    frames, cur = [], None
+    bits = []
+    for s, n in lows:
+        if 340 * tick <= n <= 390 * tick:            # start bit
+            if cur:
+                frames.append(cur)
+            cur, bits = [], []
+            continue
+        if cur is None:
+            continue
+        bits.append(0 if w.at(s + 105 * tick) == 0 else 1)
+        if len(bits) == 10:
+            v = sum(bits[i] << (7 - i) for i in range(8))
+            cur.append((v, bits[8], bits[9] == 0))
+            bits = []
+    if cur:
+        frames.append(cur)
+    return frames
+
+
+# ------------------------------------------------------------------ MDIO
+def mdio_decode(mdc_edges, mdio_edges):
+    """Clause-22 frames, MDIO sampled at each MDC rise:
+    [(op 'r'|'w', phy, reg, data)]."""
+    m = Wave(mdio_edges)
+    rises = [s for s, n in Wave(mdc_edges).pulses(1)]
+    bits = [m.at(t) for t in rises]
+    out = []
+    i = 0
+    while i + 32 <= len(bits):
+        ones = 0
+        while i < len(bits) and bits[i] == 1:
+            ones += 1
+            i += 1
+        if i + 32 > len(bits) + 1 or ones < 32:
+            i += 1
+            continue
+        f = bits[i:i + 32]
+        if len(f) < 32 or f[0:2] != [0, 1]:
+            i += 1
+            continue
+        op = {(1, 0): "r", (0, 1): "w"}[tuple(f[2:4])]
+        val = lambda bs: sum(b << (len(bs) - 1 - k) for k, b in enumerate(bs))
+        out.append((op, val(f[4:9]), val(f[9:14]), val(f[16:32])))
+        i += 32
+    return out
+
+
+# ------------------------------------------------------------------ SPI controller BFM
+def spi_xfer(P, half, cs, sck, mosi, miso, data, result, cs_end=True, cut=None):
+    """Mode 0 controller on ui pins; miso() reads the chip's MISO.  Appends the
+    bytes read to `result`.  cut=(byte, bit): raise CS there (an aborted transfer)."""
+    P.set_ui(cs, 0)
+    yield 2 * half
+    for k, v in enumerate(data):
+        r = 0
+        for i in range(7, -1, -1):
+            if cut == (k, 7 - i):
+                P.set_ui(cs, 1)
+                yield 4 * half
+                return
+            P.set_ui(mosi, (v >> i) & 1)
+            yield half
+            P.set_ui(sck, 1)
+            r = (r << 1) | miso()
+            yield half
+            P.set_ui(sck, 0)
+        result.append(r)
+    yield half
+    if cs_end:
+        P.set_ui(cs, 1)
+        yield 4 * half
+
+
+# ------------------------------------------------------------------ I2S
+def i2s_decode(bclk_edges, ws_edges, sd_edges, bits=16):
+    """(left, right) 16-bit frames: SD and WS sampled on BCLK rising edges; a
+    word starts one BCLK after WS changes (Philips I2S)."""
+    ws, sd = Wave(ws_edges), Wave(sd_edges)
+    rises = [s for s, n in Wave(bclk_edges).pulses(1)]
+    smp = [(ws.at(t), sd.at(t)) for t in rises]
+    words = []
+    i = 1
+    while i < len(smp):
+        if smp[i][0] != smp[i - 1][0]:
+            start = i + 1
+            if start + bits <= len(smp):
+                v = 0
+                for k in range(bits):
+                    v = (v << 1) | smp[start + k][1]
+                words.append((smp[i][0], v))
+        i += 1
+    frames = []
+    for k in range(len(words) - 1):
+        if words[k][0] == 0 and words[k + 1][0] == 1:
+            frames.append((words[k][1], words[k + 1][1]))
+    return frames
+
+
+# ------------------------------------------------------------------ SENT
+def sent_crc4(nibbles):
+    """SAE J2716 (2010) CRC-4 over the data nibbles: seed 5, poly x^4+x^3+x^2+1,
+    with the extra zero nibble."""
+    crc = 5
+    for n in list(nibbles) + [0]:
+        for i in range(3, -1, -1):
+            fb = ((crc >> 3) & 1) ^ ((n >> i) & 1)
+            crc = (crc << 1) & 0xF
+            if fb:
+                crc ^= 0xD
+    return crc
+
+
+def sent_wave_decode(edges, unit):
+    """SENT frames from the line: nibble values between falling edges, the
+    sync pulse (56 units) starting each frame."""
+    w = Wave(edges)
+    falls = [w.t[i] for i in range(1, len(w.t)) if w.v[i] == 0]
+    out, cur = [], None
+    for a, b2 in zip(falls, falls[1:]):
+        u = (b2 - a) / unit
+        if 55 <= u <= 57.5:
+            if cur:
+                out.append(cur)
+            cur = []
+        elif cur is not None:
+            cur.append(round(u) - 12)
+    if cur:
+        out.append(cur)
+    return out
+
+
+# ------------------------------------------------------------------ HDLC
+def crc16_x25(data):
+    c = 0xFFFF
+    for d in data:
+        c ^= d
+        for _ in range(8):
+            c = (c >> 1) ^ 0x8408 if c & 1 else c >> 1
+    return c ^ 0xFFFF
+
+
+def hdlc_decode(edges, bit, nrzi=False, idle=1):
+    """Frames between flags: [(payload bytes, fcs_ok)].  Bits from run lengths;
+    NRZI: no transition = 1."""
+    w = Wave(edges)
+    runs = []
+    for i in range(1, len(w.t) - 1):
+        n = round((w.t[i + 1] - w.t[i]) / bit)
+        runs.append((w.v[i], n))
+    if nrzi:
+        bits = []
+        for lv, n in runs:
+            bits.append(0)                     # the transition that began this run
+            bits += [1] * (n - 1)
+        bits.append(0)                         # the transition into the final idle
+    else:
+        bits = []
+        for lv, n in runs:
+            bits += [lv] * n
+    s = "".join(map(str, bits))
+    frames = []
+    pos = 0
+    while True:
+        a = s.find("01111110", pos)
+        if a < 0:
+            break
+        b2 = s.find("01111110", a + 8)
+        if b2 < 0:
+            break
+        body = s[a + 8:b2]
+        if body:
+            dst = []
+            ones = 0
+            k = 0
+            while k < len(body):
+                c = body[k]
+                if ones == 5:
+                    assert c == "0", "missing stuff bit"
+                    ones = 0
+                    k += 1
+                    continue
+                dst.append(c)
+                ones = ones + 1 if c == "1" else 0
+                k += 1
+            nb = len(dst) // 8
+            data = bytes(int("".join(reversed(dst[8 * i:8 * i + 8])), 2) for i in range(nb))
+            if len(data) >= 3:
+                fcs = int.from_bytes(data[-2:], "little")
+                frames.append((data[:-2], fcs == crc16_x25(data[:-2])))
+        pos = b2
+    return frames
+
+
+# ------------------------------------------------------------------ PS/2
+def ps2_host(b, clk, dat, who, rx, cmd=None, U=1):
+    """A PS/2 host BFM on uio[clk]/uio[dat]: collects device frames (sampled on
+    CLK falling edges) into `rx` as (byte, parity_ok, stop_ok); if `cmd` is a
+    byte it first sends it (request to send, bits changed while CLK is low)
+    and records the device's ACK as ('ack', bit)."""
+    P = b.pins
+    lc, ld = f"uio{clk}", f"uio{dat}"
+    if cmd is not None:
+        P.drive(clk, 0, who)
+        yield 120 * U
+        P.drive(dat, 0, who)
+        yield 10 * U
+        P.drive(clk, 1, who)
+        bits = [(cmd >> i) & 1 for i in range(8)]
+        bits.append(1 - parity(cmd))
+        bits.append(1)                                   # stop (released)
+        for v in bits:
+            yield lambda: P.line(lc) == 0               # device: CLK low
+            P.drive(dat, v, who)
+            yield lambda: P.line(lc) == 1
+        P.drive(dat, 1, who)
+        yield lambda: P.line(lc) == 0                    # the ACK clock
+        rx.append(("ack", P.line(ld)))
+        yield lambda: P.line(lc) == 1
+    while True:
+        frame = []
+        for k in range(11):
+            yield lambda: P.line(lc) == 1
+            yield lambda: P.line(lc) == 0
+            frame.append(P.line(ld))
+        v = sum(frame[1 + i] << i for i in range(8))
+        rx.append((v, (sum(frame[1:10]) & 1) == 1, frame[10] == 1 and frame[0] == 0))
+
+
+# ------------------------------------------------------------------ HX711
+def hx711_dev(b, sck, dout_ui, values, U=1):
+    """An HX711: DOUT low when a conversion is ready, bits shifted out MSB
+    first on PD_SCK rising edges, the 25th pulse ends it."""
+    P = b.pins
+    for v in values:
+        P.set_ui(dout_ui, 1)
+        yield 50 * U
+        P.set_ui(dout_ui, 0)
+        for i in range(24):
+            yield lambda: P.line(sck) == 1
+            P.set_ui(dout_ui, (v >> (23 - i)) & 1)
+            yield lambda: P.line(sck) == 0
+        yield lambda: P.line(sck) == 1
+        P.set_ui(dout_ui, 1)
+        yield lambda: P.line(sck) == 0
+    P.set_ui(dout_ui, 1)
+
+
+# ------------------------------------------------------------------ Manchester (10BASE-T)
+def manchester_decode(edges, period, t0=0):
+    """IEEE 802.3 Manchester (1 = low->high in the middle of the bit): the bits
+    of the first burst after t0, from the middle-of-bit edges."""
+    w = Wave(edges)
+    e = w.next_edge(t0)
+    if e is None:
+        return []
+    bits = []
+    t = e
+    # the first edge of a 10BASE-T frame (preamble 1010...) is a middle edge
+    while t is not None:
+        bits.append(w.at(t))
+        nxt = w.next_edge(t + int(0.75 * period))
+        if nxt is None or nxt - t > 1.25 * period:
+            break
+        t = nxt
+    return bits

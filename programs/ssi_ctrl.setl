@@ -1,0 +1,17 @@
+; SSI (synchronous serial interface) absolute-encoder reader.  slot 0 = CLK
+; (idle high).  The host queues chunk sizes: [8, 8, 8, 1, 0] reads 25 bits.
+; The first falling edge latches the position; then per bit the encoder shifts
+; on the rising edge and the reader samples on the falling edge, MSB first;
+; each chunk (right-aligned) goes to RX; a 0 ends the transfer and holds CLK
+; high for TB + 1 ticks (the encoder's monoflop time).  Half period TA + 1.
+.pin data ui0
+.in data
+.lane ssi_ctrl
+s_idle:  set 0=1 wait txready                            goto s_lat
+s_lat:   set 0=0 timer=TA wait timer
+s_tok:   pop
+s_tc:    cnt sr                                          if cnt0 goto s_end else s_h
+s_h:     set 0=1 timer=TA wait timer
+s_l:     set 0=0 shift dec timer=TA wait timer           if cnt0 goto s_push else s_h
+s_push:  push                                            goto s_tok
+s_end:   set 0=1 timer=TB wait timer                     goto s_idle
