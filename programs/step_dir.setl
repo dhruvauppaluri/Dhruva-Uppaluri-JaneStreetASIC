@@ -1,0 +1,13 @@
+; Stepper motor driver interface (STEP/DIR, e.g. A4988, TMC2209): each TX FIFO
+; byte is a move, bit 7 = direction, bits 6..0 = steps; DIR (slot 1) is set
+; first (and held TB + 1 ticks), then each step is a STEP (slot 0) pulse high for TB + 1 ticks within
+; a period of TA + TB + 2 ticks.  MATCH = 0, MASK = 0x7F (no steps left).
+; MSB-first lane.
+.lane step_dir
+d_idle:  set 0=0 wait txready                            goto d_p
+d_p:     pop                                             if bit goto d_r else d_f
+d_f:     set 1=0 cnt sr timer=TB wait timer              goto d_chk
+d_r:     set 1=1 cnt sr timer=TB wait timer              goto d_chk
+d_chk:   sr cnt                                          if match goto d_idle else d_st
+d_st:    set 0=1 dec timer=TB wait timer
+d_lo:    set 0=0 timer=TA wait timer                     goto d_chk

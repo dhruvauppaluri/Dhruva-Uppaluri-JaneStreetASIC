@@ -1168,3 +1168,85 @@ def can_node(b):
     yield b.wait(4 * BIT)
     st1 = yield b.host.status(1)
     assert st1["event"] == 1 and acked == [False], (st1, acked)
+
+
+# ------------------------------------------------------------------ NMEA 0183, PPM, step/dir
+@protocol
+def nmea(b):
+    """NMEA 0183: '$', the body from the FIFO, '*', the XOR checksum as two hex
+    digits (made on chip: the CRC unit as an 8-bit rotate, a hex table in the
+    tape), CR LF."""
+    from setl.host import nmea_hex_table
+    img, s = src("nmea_tx.setl", 0)
+    yield b.host.load_image(img)
+    yield b.host.write_tape(0x100, nmea_hex_table())
+    bit = 40
+    yield b.host.config_lane(0, start=s["nmea_tx"], ta=bit - 1, outmap=["uo0"], ctrl=isa.CTRL_CRC)
+    yield b.host.config_crc(0, poly=0x80, init=0)
+    yield b.host.config_tape(0, pbase=0, lbase=1)
+    body = b"GPGGA,123519,4807.038,N,01131.000,E,1,08,0.9,545.4,M,46.9,M,,"
+    t0 = b.cycle
+    yield b.host.push(0, list(body[:8]))
+    yield b.host.run(1)
+    k = 8
+    while k < len(body):                               # keep the FIFO fed: a dry FIFO ends the sentence
+        st = yield b.host.status(0)
+        if st["tx"] <= 4:
+            yield b.host.push(0, list(body[k:k + 4]))
+            k += 4
+        else:
+            yield b.wait(10 * bit * 2)
+    yield b.wait((len(body) + 10) * 10 * bit * 2)
+    got = bytes(g[1] for g in pd.uart_decode(b.la.edges("uo0", t0), 2 * bit))
+    x = 0
+    for c in body:
+        x ^= c
+    assert got == b"$" + body + b"*" + f"{x:02X}".encode() + b"\r\n", got
+
+
+@protocol
+def rc_ppm(b):
+    """RC PPM: four channels from the tape, repeated with no host; the channel
+    count is an LFSR residue."""
+    from setl.host import lfsr_after
+    img, s = src("ppm_tx.setl", 0, **{".const U 95": ".const U 3", ".const S 239": ".const S 9",
+                                      ".const SYNC 200": ".const SYNC 150"})
+    yield b.host.load_image(img)
+    vals = [0, 64, 128, 255]
+    yield b.host.write_tape(0x100, bytes(vals))
+    mark, base = 12, 60
+    yield b.host.config_lane(0, start=s["ppm_tx"], ta=base - 1, tb=mark - 1, outmap=["uo0"],
+                             ctrl=isa.CTRL_CRC | isa.CTRL_CRC_IN)
+    yield b.host.config_crc(0, poly=0xB400, init=0xACE1, residue=lfsr_after(len(vals), 0xB400, 0xACE1))
+    yield b.host.config_tape(0, pbase=1)
+    t0 = b.cycle
+    yield b.host.run(1)
+    frame = sum(mark + base + 4 * v + 8 for v in vals) + mark + 150 * 10 + 10
+    yield b.wait(3 * frame * 2)
+    w = pd.Wave(b.la.edges("uo0", t0))
+    starts = [s0 for s0, n in w.pulses(0)]
+    gaps = [(b2 - a) // 2 for a, b2 in zip(starts, starts[1:])]
+    # a frame: four channel gaps (mark + base + 4 v + a few decision ticks), then the sync
+    i = next(k for k, g in enumerate(gaps) if g > 1300) + 1     # the sync is the longest gap
+    ch = gaps[i:i + 4]
+    est = [round((g - mark - base - 5) / 4) for g in ch]
+    assert all(abs(e - v) <= 1 for e, v in zip(est, vals)), (ch, est)
+    assert gaps[i + 4] > 1300 and gaps[i + 5:i + 9] == ch, gaps[i:i + 10]
+
+
+@protocol
+def stepper(b):
+    """Stepper STEP/DIR: moves +10, -5, +3; DIR set before the pulses; the
+    pulses counted with their direction add up."""
+    img, s = src("step_dir.setl", 0)
+    yield b.host.load_image(img)
+    yield b.host.config_lane(0, start=s["step_dir"], ta=9, tb=4, msb=True, outmap=["uo0", "uo1"],
+                             outinit=0, match=0, mask=0x7F)
+    t0 = b.cycle
+    yield b.host.run(1)
+    for mv in (10, 0x80 | 5, 3):
+        yield b.host.push(0, [mv])
+        yield b.wait((mv & 0x7F) * 16 * 2 + 60)
+    st, d = pd.Wave(b.la.edges("uo0", t0)), pd.Wave(b.la.edges("uo1", t0))
+    pos = sum(-1 if d.at(s0) else 1 for s0, n in st.pulses(1))
+    assert pos == 10 - 5 + 3 and len(st.pulses(1)) == 18, (pos, len(st.pulses(1)))

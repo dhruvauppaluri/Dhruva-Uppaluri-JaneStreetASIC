@@ -49,6 +49,7 @@ FAMILY = {
     "usb_dev": "USB full speed", "usb_ctl": "USB full speed",
     "smbus_ctrl": "SMBus / PMBus", "irda_tx": "IrDA SIR",
     "rc5_tx": "RC-5 infrared", "rc5_rx": "RC-5 infrared",
+    "nmea_tx": "NMEA 0183", "ppm_tx": "RC PPM", "step_dir": "Stepper STEP/DIR",
 }
 HOSTLESS = {
     "dmx_tx": "universe from the tape, forever", "dmx_rx": "universe into the tape",
@@ -60,7 +61,7 @@ HOSTLESS = {
     "i2s_tape": "sample loop from the tape", "dht_sensor": "reading in the tape",
     "hdlc_tx": "frame from the tape", "ssi_enc": "position in the tape",
     "carrier": "free-running",
-    "usb_dev": "enumerates; descriptors in the tape", "usb_ctl": "chapter 9 requests from the tape",
+    "usb_dev": "enumerates; descriptors in the tape", "ppm_tx": "channels from the tape, forever", "usb_ctl": "chapter 9 requests from the tape",
 }
 ENGINE_OPS = re.compile(r"\b(ser|des|be on|be off|be rx|be tx|stuff on|stuff off)\b")
 

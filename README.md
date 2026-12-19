@@ -15,12 +15,12 @@ a program, not changing the silicon.
 
 ## What it does
 
-- **74 programs in 37 protocol families**, catalogued in
+- **77 programs in 40 protocol families**, catalogued in
   [docs/PROTOCOLS.md](docs/PROTOCOLS.md): UART (8N1, parity, auto-baud), Modbus RTU,
   MIDI, IrDA SIR, DMX512, LIN, SPI, I²C, SMBus/PMBus with PEC on chip, 1-Wire, USB low and full speed, 10BASE-T (with link pulses),
   CAN (a full node: frames out, and in with de-stuffing, CRC-15 and the ACK), JTAG, SWD, PS/2, WS2812, Manchester, NEC and RC-5 infrared, DCC, Wiegand, ARINC 429,
-  MIL-STD-1553, HDMI-CEC, MDIO, I²S, SENT, DHT22, HDLC/AX.25, RC servo, quadrature,
-  HX711, SSI and DALI.
+  MIL-STD-1553, HDMI-CEC, MDIO, I²S, SENT, DHT22, HDLC/AX.25, NMEA 0183 (checksum on
+  chip), RC servo and PPM, stepper STEP/DIR, quadrature, HX711, SSI and DALI.
 - **It enumerates as a USB device with no CPU.** Two lanes run USB full speed's
   chapter 9 as state graphs: one turns its bit engine around between receive and
   transmit and answers tokens 3 to 6 bit times after the host's end of packet; the
@@ -41,7 +41,7 @@ a program, not changing the silicon.
 - **Verified the same way every time.** Each protocol test drives the chip only through
   its host port and pins, checks the pins with an independent decoder or device model,
   and runs on the RTL with the golden model compared on every clock (every lane and
-  engine register): 31 directed tests, 30 protocol-library tests, constrained-random
+  engine register): 31 directed tests, 33 protocol-library tests, constrained-random
   co-simulation (16 seeds, about 2 million clocks, zero mismatches), and formal proofs
   that the barrel never stalls a lane.
 - **It fits.** The full Tiny Tapeout flow completes in the 8×4 tile: zero DRC errors

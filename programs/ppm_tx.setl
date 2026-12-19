@@ -1,0 +1,24 @@
+; RC PPM (pulse-position modulation) frame from the tape, repeated with no
+; host: for each of N channels a marker (low for TB + 1 ticks, 0.3 ms) and a
+; high time of TA + 1 ticks plus v units (IMM U + 1 ticks each; v = the
+; channel's byte at PBASE:00 + k), then the sync: a marker and SYNC units of
+; IMM S + 1 ticks high.  The channel count needs no counter: the CRC unit is
+; an LFSR fed 0s (CTRL = CRC | CRC_IN, POLY = 0xB400, INIT = 0xACE1) stepped
+; once a channel, and RESIDUE is its value after N steps (host.lfsr_after(N,
+; 0xB400, 0xACE1)).  The host (or another lane) updates the tape to move the
+; sticks.  slot 0 = PPM out (idle high).
+.const U 95           ; 4 us at 24 MHz lane ticks
+.const S 239          ; 10 us
+.const SYNC 200       ; sync units
+.lane ppm_tx
+p_f:     ptr clr
+p_fc:    crc clr
+p_ch:    tape rd
+p_m:     set 0=0 timer=TB wait timer
+p_h:     set 0=1 cnt sr timer=TA wait timer
+p_z:                                                     if cnt0 goto p_n else p_u
+p_u:     dec timer=U wait timer                          if cnt0 goto p_n else p_u
+p_n:     in zero shift                                   if crcok goto p_s else p_ch
+p_s:     set 0=0 timer=TB wait timer
+p_s1:    set 0=1 cnt=SYNC
+p_s2:    dec timer=S wait timer                          if cnt0 goto p_f else p_s2

@@ -3,7 +3,7 @@ project:
   title:        "Splice protocol emulator"      # Project title
   author:       "Dhruva Uppaluri"      # Your name
   discord:      ""      # Your discord username, for communication and automatically assigning you a Tapeout role (optional)
-  description:  "CPU-less protocol emulator: 8 lanes run protocol state graphs from SRAM, with bit engines, a tape and lane links; 67 programs"
+  description:  "CPU-less protocol emulator: 8 lanes run protocol state graphs from SRAM, with bit engines, a tape and lane links; 40 protocol families, USB enumeration with no CPU"
   language:     "Verilog" # other examples include SystemVerilog, Amaranth, VHDL, etc
   clock_hz:     48000000       # Clock frequency in Hz (or 0 if not applicable)
 

@@ -288,3 +288,8 @@ def usb_device_tape(vid=0x1209, pid=0x0001, product="Splice",
         for i, d in enumerate(descs):
             mn[4 * w + i] = min(w, len(d))
     return bytes(page), bytes(mn), descs
+
+
+def nmea_hex_table():
+    """The LBASE page of nmea_tx.setl: x -> the ASCII hex digit of x & 15."""
+    return bytes(ord("0123456789ABCDEF"[x & 15]) for x in range(256))
