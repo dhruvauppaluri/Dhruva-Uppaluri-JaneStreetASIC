@@ -867,3 +867,176 @@ def manchester_decode(edges, period, t0=0):
             break
         t = nxt
     return bits
+
+
+# ------------------------------------------------------------------ USB full-speed host
+def usb_crc5(v11):
+    c = 0x1F
+    for i in range(11):
+        b = (v11 >> i) & 1
+        c = (c >> 1) ^ 0x14 if (c & 1) ^ b else c >> 1
+    return c ^ 0x1F
+
+
+def usb_crc16(data):
+    c = 0xFFFF
+    for d in data:
+        c ^= d
+        for _ in range(8):
+            c = (c >> 1) ^ 0xA001 if c & 1 else c >> 1
+    return c ^ 0xFFFF
+
+
+PID_OUT, PID_IN, PID_SETUP = 0xE1, 0x69, 0x2D
+PID_DATA0, PID_DATA1 = 0xC3, 0x4B
+PID_ACK, PID_NAK, PID_STALL = 0xD2, 0x5A, 0x1E
+
+
+class UsbHost:
+    """A USB full-speed host on uio[dp]/uio[dm] (period clocks a bit), written
+    from the USB 2.0 specification: NRZI, bit stuffing, SYNC, CRC5/CRC16, EOP,
+    the bus turnaround timeout, and control transfers.  It drives the bus only
+    while it transmits; `log` records every packet both ways with its start."""
+
+    def __init__(self, b, dp=0, dm=1, period=4, who="usbhost"):
+        self.b, self.P, self.dp, self.dm, self.T, self.who = b, b.pins, dp, dm, period, who
+        self.log = []
+        self.turnaround = []          # device response delays, in bit times
+
+    def _lv(self, p, m):
+        self.P.drive(self.dp, p, self.who)
+        self.P.drive(self.dm, m, self.who)
+
+    def send(self, data):
+        bits = [0, 0, 0, 0, 0, 0, 0, 1]
+        for v in data:
+            bits += [(v >> i) & 1 for i in range(8)]
+        seq, ones = [], 0
+        for v in bits:
+            seq.append(v)
+            ones = ones + 1 if v else 0
+            if ones == 6:
+                seq.append(0)
+                ones = 0
+        line = 1                                   # J
+        self.log.append(("h", self.b.cycle, list(data)))
+        for v in seq:
+            if v == 0:
+                line ^= 1
+            self._lv(line, 1 - line)
+            yield self.T
+        self._lv(0, 0)                             # SE0, SE0, J
+        yield 2 * self.T
+        self._lv(1, 0)
+        yield self.T
+        self._lv(1, 1)                             # release
+        self.t_eop = self.b.cycle
+
+    def recv(self, timeout_bits=18):
+        """The next packet from the device, or None if it does not start within
+        the turnaround timeout."""
+        P, T = self.P, self.T
+        dpn, dmn = f"uio{self.dp}", f"uio{self.dm}"
+        t0 = self.b.cycle
+        while P.line(dpn) == 1:
+            if self.b.cycle - t0 > timeout_bits * T:
+                return None
+            yield 1
+        start = self.b.cycle
+        self.turnaround.append((start - self.t_eop) / T)
+        # sample in the middle of each bit
+        yield T // 2
+        bits, last = [], 0                          # the line went K (0) from J (1)
+        prev = 1
+        while True:
+            dp, dm = P.line(dpn), P.line(dmn)
+            if dp == 0 and dm == 0:
+                break
+            bits.append(1 if dp == prev else 0)
+            prev = dp
+            yield T
+        yield 3 * T                                 # SE0, J
+        out, ones, k = [], 0, 0
+        clean = []
+        for v in bits:
+            if ones == 6:
+                assert v == 0, "missing stuff bit from the device"
+                ones = 0
+                continue
+            clean.append(v)
+            ones = ones + 1 if v else 0
+        assert clean[:8] == [0, 0, 0, 0, 0, 0, 0, 1], f"bad SYNC {clean[:8]}"
+        clean = clean[8:]
+        data = [sum(clean[8 * i + j] << j for j in range(8)) for i in range(len(clean) // 8)]
+        self.log.append(("d", start, data))
+        return data
+
+    def token(self, pid, addr, ep=0):
+        v = addr | (ep << 7)
+        crc = usb_crc5(addr | (ep << 7))
+        yield from self.send([pid, v & 0xFF, (v >> 8) | (crc << 3)])
+
+    def data(self, pid, payload):
+        crc = usb_crc16(payload)
+        yield from self.send([pid] + list(payload) + [crc & 0xFF, crc >> 8])
+
+    def setup(self, addr, req):
+        yield from self.token(PID_SETUP, addr)
+        yield 3 * self.T
+        yield from self.data(PID_DATA0, req)
+        r = yield from self.recv()
+        return r
+
+    def in_(self, addr, tries=50):
+        for _ in range(tries):
+            yield from self.token(PID_IN, addr)
+            r = yield from self.recv()
+            if r is None:
+                return None
+            if r[0] in (PID_DATA0, PID_DATA1):
+                assert usb_crc16(r[1:-2]) == r[-2] | (r[-1] << 8), "bad CRC16 from the device"
+                yield 3 * self.T
+                yield from self.send([PID_ACK])
+                return r
+            if r[0] == PID_STALL:
+                return r
+            assert r[0] == PID_NAK, f"unexpected PID {r[0]:#x}"
+            self.naks = getattr(self, "naks", 0) + 1
+            yield 8 * self.T                        # NAK: try again
+        raise AssertionError("the device NAKed every IN")
+
+    def control_read(self, addr, req, gap=10):
+        """SETUP, one IN data stage, OUT status.  Returns the data, or 'STALL'.
+        `gap` bit times between the SETUP's ACK and the first IN."""
+        r = yield from self.setup(addr, req)
+        assert r == [PID_ACK], f"SETUP not ACKed: {r}"
+        yield gap * self.T
+        r = yield from self.in_(addr)
+        if r is None:
+            return None
+        if r[0] == PID_STALL:
+            return "STALL"
+        assert r[0] == PID_DATA1, f"first data packet must be DATA1, got {r[0]:#x}"
+        yield 10 * self.T
+        yield from self.token(PID_OUT, addr)
+        yield 3 * self.T
+        yield from self.data(PID_DATA1, [])
+        h = yield from self.recv()
+        assert h == [PID_ACK], f"status stage not ACKed: {h}"
+        yield 10 * self.T
+        return r[1:-2]
+
+    def control_write0(self, addr, req):
+        """SETUP, then the IN status stage (a zero-length DATA1)."""
+        r = yield from self.setup(addr, req)
+        assert r == [PID_ACK], f"SETUP not ACKed: {r}"
+        yield 10 * self.T
+        r = yield from self.in_(addr)
+        assert r is not None and r[0] == PID_DATA1 and len(r) == 3, f"status stage: {r}"
+        yield 10 * self.T
+        return True
+
+
+def get_descriptor(dtype, index, length):
+    return [0x80, 0x06, index, dtype, 0x00 if dtype != 3 else 0x09, 0x00 if dtype != 3 else 0x04,
+            length & 0xFF, length >> 8]

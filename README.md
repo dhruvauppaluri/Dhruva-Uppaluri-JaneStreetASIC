@@ -15,12 +15,19 @@ a program, not changing the silicon.
 
 ## What it does
 
-- **67 programs in 33 protocol families**, catalogued in
+- **69 programs in 33 protocol families**, catalogued in
   [docs/PROTOCOLS.md](docs/PROTOCOLS.md): UART (8N1, parity, auto-baud), Modbus RTU,
   DMX512, LIN, SPI, I²C, 1-Wire, USB low and full speed, 10BASE-T (with link pulses),
   CAN, JTAG, SWD, PS/2, WS2812, Manchester, NEC infrared, DCC, Wiegand, ARINC 429,
   MIL-STD-1553, HDMI-CEC, MDIO, I²S, SENT, DHT22, HDLC/AX.25, RC servo, quadrature,
   HX711, SSI and DALI.
+- **It enumerates as a USB device with no CPU.** Two lanes run USB full speed's
+  chapter 9 as state graphs: one turns its bit engine around between receive and
+  transmit and answers tokens 3 to 6 bit times after the host's end of packet; the
+  other parses each SETUP from the tape and prepares the answer (GET_DESCRIPTOR
+  with min(wLength, length) from a single table lookup, SET_ADDRESS,
+  SET_CONFIGURATION, STALL). An independent USB host model enumerates it the way
+  Linux does, on the RTL.
 - **The chip becomes the device, with no host in the loop.** Served from the tape: a
   1-Wire device that takes part in the ROM search, a SPI NOR flash (JEDEC ID, READ,
   FAST READ), an Ethernet PHY's MDIO registers, an I²C EEPROM, a DHT22 sensor, an SSI
@@ -34,7 +41,7 @@ a program, not changing the silicon.
 - **Verified the same way every time.** Each protocol test drives the chip only through
   its host port and pins, checks the pins with an independent decoder or device model,
   and runs on the RTL with the golden model compared on every clock (every lane and
-  engine register): 31 directed tests, 24 protocol-library tests, constrained-random
+  engine register): 31 directed tests, 25 protocol-library tests, constrained-random
   co-simulation (16 seeds, about 2 million clocks, zero mismatches), and formal proofs
   that the barrel never stalls a lane.
 - **It fits.** The full Tiny Tapeout flow completes in the 8×4 tile: zero DRC errors

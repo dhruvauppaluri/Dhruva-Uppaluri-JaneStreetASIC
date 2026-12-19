@@ -257,3 +257,34 @@ def sent_decode(counts, per_tick=4):
     if cur:
         out.append(cur)
     return out
+
+
+def usb_device_tape(vid=0x1209, pid=0x0001, product="Splice",
+                    ptrs=(0x90, 0xA4, 0xB8, 0xC0)):
+    """Tape pages for usb_dev.setl + usb_ctl.setl: (page A, MIN page).
+    Page A: LUT[0] = 1 (address 0 answered until SET_ADDRESS), the setup buffer
+    and mailbox at 0x80-0x8F, the descriptors at `ptrs` (device, configuration,
+    string 0, string 2 = the product name).  MIN page: entry 4 w + id =
+    min(w, len(descriptor id)) for w < 64.  A vendor-specific device with one
+    configuration and one interface without endpoints; EP0 packets of 64 bytes."""
+    dev = bytes([18, 1, 0x00, 0x02, 0xFF, 0x00, 0x00, 64, vid & 0xFF, vid >> 8,
+                 pid & 0xFF, pid >> 8, 0x00, 0x01, 0, 2, 0, 1])
+    conf = bytes([9, 2, 18, 0, 1, 1, 0, 0x80, 50,
+                  9, 4, 0, 0, 0, 0xFF, 0x00, 0x00, 0])
+    s0 = bytes([4, 3, 0x09, 0x04])
+    s2 = bytes([2 + 2 * len(product), 3]) + product.encode("utf-16-le")
+    descs = [dev, conf, s0, s2]
+    page = bytearray(256)
+    page[0] = 1
+    for p, d in zip(ptrs, descs):
+        assert p + len(d) <= 256 and len(d) < 64
+        page[p:p + len(d)] = d
+    for a, d in zip(ptrs, descs):
+        for b2, e in zip(ptrs, descs):
+            if a < b2:
+                assert a + len(d) <= b2, "descriptors overlap"
+    mn = bytearray(256)
+    for w in range(64):
+        for i, d in enumerate(descs):
+            mn[4 * w + i] = min(w, len(d))
+    return bytes(page), bytes(mn), descs

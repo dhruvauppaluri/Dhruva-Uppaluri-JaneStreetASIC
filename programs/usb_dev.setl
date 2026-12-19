@@ -1,0 +1,113 @@
+; USB full-speed device, part 1 of 2: the USB lane (lane 0, bit engine).  With
+; usb_ctl.setl on lane 1 it enumerates as a USB device with no CPU and no host
+; in the loop: the descriptors live in the tape.
+; This lane receives every packet (engine RX: NRZI, un-stuffing, SYNC hunt,
+; CRC-16 check), keeps tokens for its address (a tape table: LUT[addr] = 1,
+; written by lane 1 on SET_ADDRESS), stores each SETUP's DATA0 at A:80, ACKs it
+; and raises its flag for lane 1, and answers IN tokens from the mailbox lane 1
+; prepares (A:8C pointer, A:8D count, A:8E mode: 1 = send DATA1, 4 = STALL,
+; 0 = not ready: NAK).  OUT status stages are ACKed.  The engine is turned
+; around between RX and TX (be off / be tx / be on); a response starts 2-4 bit
+; times after the host's end of packet.  EP0 only, 64-byte packets.
+;   lane:   CTRL = CRC | run length 6, LSB first; POLY 0xA001, INIT 0xFFFF,
+;           RESIDUE 0xB001; MATCH = 0x01, MASK = 0xFF; TA = 3 (turnaround)
+;   engine: EN, RX, NRZI, STUFF, DIFF, SE0, HUNT; CRCINV, IDLE1; PER = 3;
+;           ISEL = D+ (ISEL + 1 = D-); SYNC = 0x80, SMASK = 0xC0, CRCSKIP = 1
+;   pins:   slot 0 = D+, slot 1 = D- (tri-state, enabled by slot 3); OUTINIT 1
+;   tape:   PBASE = LBASE = page A
+.in brdy
+.lane usb_dev
+; ---- re-arm the receiver ----
+u_arm:   be off set 3=0 timer=TA wait timer
+u_arm1:  be rx
+u_arm2:  be on
+u_pid:   wait pin                                        goto u_p1
+u_p1:    des                                             ; SR <- PID
+u_c0:    in zero                                         if bit goto u_c1 else u_skip   ; PID0 = 0: handshake
+u_c1:    in zero shift                                   if bit goto u_skip else u_tok  ; PID1 = 1: data
+u_tok:   in zero shift flag clr                          if bit goto s_tok else u_t3    ; PID2: SETUP
+u_t3:    in zero shift                                   if bit goto i_tok else o_tok   ; PID3: IN, else OUT
+; ---- a packet we ignore: wait for its end ----
+u_skip:  in bend wait pin                                goto u_arm
+; ---- SETUP token, then its DATA0 into the tape ----
+s_tok:   wait pin                                        goto s_1
+s_1:     des
+s_2:     tape lut                                        ; LUT[addr | ep0 << 7]
+s_3:                                                     if match goto s_4 else u_skip
+s_4:     ld 0x8E
+s_5:     ptr sr
+s_6:     ld 0                                            ; mode = 0: NAK until lane 1 is ready
+s_7:     tape wr
+s_8:     ld 0x80
+s_9:     ptr sr                                          ; the setup buffer
+s_eop:   in bend wait pin                                goto s_r0
+s_r0:    be off timer=TA wait timer
+s_r1:    be on
+s_d:     wait pin                                        goto s_dt      ; the DATA0 PID
+s_dt:    des tape
+s_dl:    in bend                                         if pin goto s_de else s_dw
+s_dw:    in brdy                                         if pin goto s_dt else s_dl
+s_de:    in brdy                                         if pin goto s_dx else s_dc
+s_dx:    des tape
+s_dc:                                                    if crcok goto s_ok else u_arm
+s_ok:    flag set                                        goto h_ack     ; lane 1: a new request
+; ---- IN token: answer from the mailbox ----
+i_tok:   wait pin                                        goto i_1
+i_1:     des
+i_2:     tape lut
+i_3:                                                     if match goto i_4 else u_skip
+i_4:     ld 0x8C
+i_5:     tape lut
+i_6:     ptr sr                                          ; where the data is
+i_7:     ld 0x8D
+i_8:     tape lut
+i_9:     cnt sr                                          ; how many bytes
+i_10:    ld 0x8E
+i_11:    tape lut                                        ; the mode
+i_eop:   in bend wait pin                                goto i_m0
+i_m0:    in zero                                         if bit goto d_go else i_m1
+i_m1:    in zero shift
+i_m2:    in zero shift                                   if bit goto h_stall else h_nak
+; ---- OUT token: the status stage of a control read ----
+o_tok:   wait pin                                        goto o_1
+o_1:     des
+o_2:     tape lut
+o_3:                                                     if match goto o_eop else u_skip
+o_eop:   in bend wait pin                                goto o_r0
+o_r0:    be off timer=TA wait timer
+o_r1:    be on
+o_d:     wait pin                                        goto o_dt
+o_dt:    des
+o_dl:    in bend                                         if pin goto o_de else o_dw
+o_dw:    in brdy                                         if pin goto o_dt else o_dl
+o_de:                                                    if crcok goto h_ack else u_arm
+; ---- handshakes: SYNC, then the PID kept in the counter ----
+h_ack:   ld 0xD2                                         goto h_go
+h_nak:   ld 0x5A                                         goto h_go
+h_stall: ld 0x1E                                         goto h_go
+h_go:    cnt sr
+h_off:   be off timer=TA wait timer
+h_tx:    be tx
+h_on:    be on set 3=1
+h_sy:    ld 0x80
+h_sy2:   ser raw
+h_w:     wait pin
+h_pid:   sr cnt
+h_pid2:  ser raw
+h_end:   in bend wait pin                                goto u_arm
+; ---- DATA1 from the tape ----
+d_go:    be off timer=TA wait timer
+d_tx:    be tx
+d_on:    be on set 3=1
+d_sy:    ld 0x80
+d_sy2:   ser raw
+d_w:     wait pin
+d_pid:   ld 0x4B
+d_pid2:  ser clr                                         ; DATA1: the CRC starts after it
+d_dat:   wait pin                                        if cnt0 goto d_crc else d_more
+d_more:  tape rd dec
+d_ms:    ser                                             goto d_dat
+d_crc:   ser crc
+d_cw:    wait pin
+d_c2:    ser crc
+d_end:   in bend wait pin                                goto u_arm

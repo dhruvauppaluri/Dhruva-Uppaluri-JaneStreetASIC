@@ -94,6 +94,7 @@ the X.25 FCS, Manchester).
 | `ssi` | a 25-bit position from the encoder lane to the controller lane, twice |
 | `dali` | forward and backward frames, received on chip |
 | `ethernet_link` | link-pulse width, period and polarity while idle, a frame with its FCS, pulses again after it |
+| `usb_device` | **enumeration with no CPU**: a USB full-speed host model (NRZI, stuffing, CRC5/CRC16, turnaround timeout) does GET_DESCRIPTOR device (64) at address 0, SET_ADDRESS 23, device, configuration (9 then 18), string 0 and the product string, a device qualifier that must STALL, SET_CONFIGURATION; an IN before any request is NAKed; address 0 is dead afterwards; every response starts 2 to 6.5 bit times after the host's end of packet |
 
 ## 3. Constrained-random co-simulation (`test/test_random.py`)
 

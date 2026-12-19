@@ -167,8 +167,12 @@ test failed.
 * Timing after place and route (extracted parasitics, three corners) closes at
   20.8 ns with +0.13 ns of setup slack at the slow corner (1.08 V, 125 °C) and
   +2.6 ns at the typical corner; hold +0.035 ns at the fast corner.
-* USB: packets only; enumeration needs a device program that answers SETUP
-  packets from tape descriptors (the pieces exist: TX from tape, RX to FIFO).
-* 10BASE-T: TX and RX of frames; link pulses (NLP) are a few more records, not yet written.
+* USB: the chip now enumerates as a full-speed device with no CPU and no host
+  in the loop (`usb_dev.setl` + `usb_ctl.setl`, 211 records; test
+  `usb_device`): control endpoint 0 only, single-packet data stages (64-byte
+  EP0, descriptors under 64 bytes), no retransmission when the host's ACK is
+  lost, and bmRequestType is not checked.
+* 10BASE-T: frames and normal link pulses (`eth_link.setl`); auto-negotiation
+  fast link pulses are not written.
 * MSB-first CRC tokens take the top byte of an 8/16/24/32-bit register, so CRC-15
   (CAN) and CRC-5 tokens go through the state graph as before.

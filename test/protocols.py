@@ -913,3 +913,73 @@ def ethernet_link(b):
     assert wire[:8 + len(frame) + 4] == bytes([0x55] * 7 + [0xD5]) + frame + fcs, wire.hex()
     late = [s0 for s0, n in P.pulses(1) if s0 > b.cycle - 3 * period and n <= 8]
     assert len(late) >= 2, "no link pulses after the frame"
+
+
+# ------------------------------------------------------------------ USB device
+@protocol
+def usb_device(b):
+    """The chip enumerates as a USB full-speed device with no CPU and no host
+    in the loop: lane 0 turns its bit engine around between RX and TX and
+    answers tokens, lane 1 parses each SETUP from the tape and prepares the
+    answer.  An independent USB host does what Linux does: GET_DESCRIPTOR
+    (device, 64) at address 0, SET_ADDRESS, the device and configuration
+    descriptors (9 bytes, then all), the strings, a device-qualifier request
+    that must STALL, SET_CONFIGURATION; then address 0 must be dead."""
+    from setl.host import usb_device_tape
+    dv, dvs = src("usb_dev.setl", 0)
+    ct, cts = src("usb_ctl.setl", 100)
+    yield b.host.load_image({**dv, **ct})
+    pageA, mn, descs = usb_device_tape()
+    yield b.host.write_tape(0x200, pageA)
+    yield b.host.write_tape(0x300, mn)
+    usb = isa.CTRL_CRC | (6 << 4)
+    yield b.host.config_lane(0, start=dvs["usb_dev"], ta=3, ctrl=usb, match=0x01, mask=0xFF,
+                             outmap=[("uio0", "oe3"), ("uio1", "oe3")], outinit=0b0001)
+    yield b.host.config_crc(0, poly=0xA001, init=0xFFFF, residue=0xB001)
+    yield b.host.config_be(0, isa.BE_EN | isa.BE_RX | isa.BE_NRZI | isa.BE_STUFF | isa.BE_DIFF |
+                           isa.BE_SE0 | isa.BE_HUNT, ctrl2=isa.BE2_IDLE1 | isa.BE2_CRCINV,
+                           per=3, isel=isa.PINS["uio0"], sync=0x80, smask=0xC0, crcskip=1)
+    yield b.host.config_tape(0, pbase=2, lbase=2)
+    yield b.host.config_lane(1, start=cts["usb_ctl"], msb=True, match=0x00, mask=0xC0)
+    yield b.host.config_tape(1, pbase=2, lbase=3)
+    yield b.host.run(0b11)
+    yield b.wait(50)
+    H = pd.UsbHost(b, 0, 1, 4)
+    res = {}
+
+    def enumerate_():
+        yield from H.token(pd.PID_IN, 0)                 # nothing requested yet: NAK
+        res["nak"] = yield from H.recv()
+        yield 10 * 4
+        res["dev64"] = yield from H.control_read(0, pd.get_descriptor(1, 0, 64))
+        res["setaddr"] = yield from H.control_write0(0, [0x00, 0x05, 23, 0, 0, 0, 0, 0])
+        res["dev18"] = yield from H.control_read(23, pd.get_descriptor(1, 0, 18))
+        res["conf9"] = yield from H.control_read(23, pd.get_descriptor(2, 0, 9))
+        res["conf"] = yield from H.control_read(23, pd.get_descriptor(2, 0, 18), gap=2)
+        # the answer is always ready before the host's IN at full speed: lane 1
+        # parses a request in about 30 bit times, while the device's ACK and
+        # the host's IN token take about 40
+        res["s0"] = yield from H.control_read(23, pd.get_descriptor(3, 0, 255))
+        res["s2"] = yield from H.control_read(23, pd.get_descriptor(3, 2, 255))
+        res["qual"] = yield from H.control_read(23, pd.get_descriptor(6, 0, 10))
+        res["setcfg"] = yield from H.control_write0(23, [0x00, 0x09, 1, 0, 0, 0, 0, 0])
+        yield from H.token(pd.PID_SETUP, 0)
+        yield 3 * 4
+        yield from H.data(pd.PID_DATA0, pd.get_descriptor(1, 0, 18))
+        res["addr0"] = yield from H.recv()
+    h = b.spawn(enumerate_(), "usbhost")
+    yield b.until(b.done(h), 600_000, "USB enumeration")
+    dev, conf, s0, s2 = descs
+    assert res["dev64"] == list(dev), res["dev64"]
+    assert res["setaddr"] is True
+    assert res["dev18"] == list(dev)
+    assert res["conf9"] == list(conf[:9]), res["conf9"]
+    assert res["conf"] == list(conf)
+    assert res["s0"] == list(s0)
+    assert bytes(res["s2"][2:]).decode("utf-16-le") == "Splice", res["s2"]
+    assert res["qual"] == "STALL"
+    assert res["setcfg"] is True
+    assert res["addr0"] is None, "address 0 still answered after SET_ADDRESS"
+    assert res["nak"] == [pd.PID_NAK], res["nak"]
+    ta = H.turnaround
+    assert all(2 <= t <= 6.5 for t in ta), f"device response times (bits): {ta}"
