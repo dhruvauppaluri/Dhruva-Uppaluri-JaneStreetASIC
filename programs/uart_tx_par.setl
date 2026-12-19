@@ -1,0 +1,13 @@
+; UART transmitter with a parity bit (8E1, 8O1; 7E1 with cnt=7), LSB first.
+; The parity comes from the lane's CRC unit used as a 1-bit LFSR: POLY = 0x0001,
+; shifting right, fed by each data bit (CTRL = CRC).  INIT = 0 gives even parity,
+; INIT = 1 odd.  Works on any lane (a 16-bit CRC is enough).
+; TA = ticks per bit - 1.  Two stop bits: write the stop state twice (or set TB).
+;   Modbus RTU (8E1), Profibus DP (8E1), SDI-12 (7E1), KNX-style 8E1...
+; slot 0 = TX (idle high)
+.lane uart_tx_par
+p_idle:  set 0=1 crc clr wait txready                    goto p_start
+p_start: pop set 0=0 cnt=8 timer=TA wait timer           goto p_bit
+p_bit:   out 0 shift dec timer=TA wait timer             if cnt0 goto p_par else p_bit
+p_par:   crc lo out 0 timer=TA wait timer                goto p_stop    ; SR <- parity, send it
+p_stop:  set 0=1 crc clr timer=TA wait timer             if txready goto p_start else p_idle

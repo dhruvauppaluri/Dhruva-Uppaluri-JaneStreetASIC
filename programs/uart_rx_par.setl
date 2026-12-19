@@ -1,0 +1,18 @@
+; UART receiver with a parity check (8E1 / 8O1), LSB first.  Each byte goes to RX;
+; a parity error or a framing error raises the lane's host event.
+; The CRC unit is a 1-bit LFSR fed by the line (CTRL = CRC | CRC_IN, POLY = 0x0001,
+; INIT = 0 even / 1 odd, RESIDUE = 0): after the 8 data bits and the parity bit
+; it is back at 0 exactly when the parity is right.
+; TA = ticks per bit - 1, TB = round(1.5 * bit) - 2 (as uart_rx.setl).
+.pin rx ui0
+.in rx
+.lane uart_rx_par
+r_idle:  crc clr
+r_wait:  cnt=7 wait !pin                                 goto r_first
+r_first: timer=TB wait timer                             goto r_bit
+r_bit:   shift dec timer=TA wait timer                   if cnt0 goto r_b8 else r_bit
+r_b8:    shift push timer=TA wait timer                  goto r_par     ; 8th bit: push the byte
+r_par:   shift timer=TA wait timer                       if crcok goto r_stop else r_perr
+r_perr:  event                                           goto r_stop
+r_stop:                                                  if pin goto r_idle else r_ferr
+r_ferr:  event wait pin                                  goto r_idle

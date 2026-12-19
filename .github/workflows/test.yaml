@@ -34,6 +34,10 @@ jobs:
           make SETL_MEM=small COCOTB_TEST_MODULES=test COCOTB_RESULTS_FILE=results_small.xml
           python -m cocotb_tools.check_results results_small.xml
 
+      - name: Protocol library on the golden model (fast; the RTL run above includes it in lockstep)
+        run: |
+          python -m pytest -q test/test_protocols_model.py
+
       - name: Board self-test (dry run on the golden model)
         run: |
           PYTHONPATH=tools python3 examples/selftest.py --model | tee selftest.log

@@ -1,0 +1,35 @@
+; LIN commander.  Each frame is queued in the TX FIFO as [n, PID, d1 .. dn]:
+; break (TB + 1 ticks low, >= 13 bits), delimiter (1 bit), sync 0x55, the
+; protected identifier, then n response bytes sent by the commander itself
+; (the data and the checksum; n = 0 sends a header only and leaves the response
+; to a responder node, and the commander then waits for the bus to stay idle
+; for 13 bits before its next frame).  8N1, LSB first; the bits are unrolled so
+; the counter can count bytes.  TA = bit - 1.  The lane flag marks "PID still
+; to send".  slot 0 = TX (to the LIN transceiver, or an open-drain bus pin);
+; rx = the bus.
+.pin myflag flag0
+.pin rx ui0
+.lane lin_master
+l_idle:  set 0=1 wait txready                            goto l_n
+l_n:     pop                                             ; SR = n
+l_n2:    cnt sr flag set
+l_brk:   set 0=0 timer=TB wait timer                     goto l_del
+l_del:   set 0=1 timer=TA wait timer                     goto l_sync
+l_sync:  ld 0x55                                         goto t_st
+t_st:    set 0=0 timer=TA wait timer
+t_b0:    out 0 shift timer=TA wait timer
+t_b1:    out 0 shift timer=TA wait timer
+t_b2:    out 0 shift timer=TA wait timer
+t_b3:    out 0 shift timer=TA wait timer
+t_b4:    out 0 shift timer=TA wait timer
+t_b5:    out 0 shift timer=TA wait timer
+t_b6:    out 0 shift timer=TA wait timer
+t_b7:    out 0 shift timer=TA wait timer
+t_sp:    set 0=1 in myflag timer=TA wait timer           if pin goto l_pid else l_dat
+l_pid:   pop flag clr                                    goto t_st
+l_dat:                                                   if cnt0 goto l_end else l_dat2
+l_dat2:  pop dec                                         goto t_st
+l_end:   cnt=13
+l_q:     in rx timer=TA wait edge_or_timer               if pin goto l_q1 else l_end
+l_q1:    in rx dec                                       if cnt0 goto l_idle else l_q2
+l_q2:                                                    goto l_q

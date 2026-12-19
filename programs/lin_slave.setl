@@ -1,0 +1,45 @@
+; LIN responder node that learns the bit rate from every header.
+; Break: the line low for 11 bit times (TA, preset to the nominal rate, then
+; whatever the last sync taught it).  Sync 0x55: the stopwatch times its start
+; bit and writes TA and TB (as uart_rx_autobaud.setl), so a node without a
+; crystal follows the commander.  The PID is pushed to RX (the host sees all
+; traffic) and looked up in a tape table: LUT[PID] = 0 -> not ours; k -> publish
+; the response at PBASE:k = [n, d1 .. dn] (data and checksum), 8N1.
+; MATCH = 0x00, MASK = 0xFF (tests the table entry for zero).
+; slot 0 = TX (idle high); RX = the bus.
+.pin rx ui0
+.in rx
+.lane lin_slave
+s_idle:  set 0=1 cnt=11 wait !pin                        goto s_low
+s_low:   timer=TA wait timer                             if pin goto s_idle else s_lowc
+s_lowc:  dec                                             if cnt0 goto s_brk else s_low
+s_brk:   wait pin                                        goto s_sync    ; delimiter
+s_sync:  wait !pin                                       goto s_t1      ; sync start bit
+s_t1:                                                    goto s_clr
+s_clr:   sw clr wait pin                                 goto s_ta      ; time the start bit
+s_ta:    ta=sw                                           goto s_tb
+s_tb:    tb=sw15                                         goto s_skip
+s_skip:  cnt=8 timer=TA wait timer                       goto s_s2
+s_s2:    dec timer=TA wait timer                         if cnt0 goto s_q else s_s2
+s_q:     wait pin                                        goto s_pid
+s_pid:   cnt=8 wait !pin                                 goto s_pf
+s_pf:    timer=TB wait timer                             goto s_pb
+s_pb:    shift dec timer=TA wait timer                   if cnt0 goto s_pstop else s_pb
+s_pstop: push                                            if pin goto s_lut else s_idle
+s_lut:   tape lut                                        ; SR <- LUT[PID] next tick
+s_chk:   timer=TA wait timer                             if match goto s_idle else s_ptr   ; finish the stop bit
+s_ptr:   ptr sr
+s_rdn:   tape rd
+s_n:     cnt sr
+s_next:                                                  if cnt0 goto s_idle else s_rd
+s_rd:    tape rd dec
+t_st:    set 0=0 timer=TA wait timer
+t_b0:    out 0 shift timer=TA wait timer
+t_b1:    out 0 shift timer=TA wait timer
+t_b2:    out 0 shift timer=TA wait timer
+t_b3:    out 0 shift timer=TA wait timer
+t_b4:    out 0 shift timer=TA wait timer
+t_b5:    out 0 shift timer=TA wait timer
+t_b6:    out 0 shift timer=TA wait timer
+t_b7:    out 0 shift timer=TA wait timer
+t_sp:    set 0=1 timer=TA wait timer                     goto s_next

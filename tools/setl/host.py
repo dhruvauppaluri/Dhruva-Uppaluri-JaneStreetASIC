@@ -214,3 +214,19 @@ def ticks(clk_hz, lanes_mode4, div, seconds):
     """Lane ticks for a duration (float) at a clock / barrel configuration."""
     n = 4 if lanes_mode4 else 2
     return seconds * clk_hz / (n * (div + 1))
+
+
+def lfsr_after(steps, poly, init, width=16):
+    """The lane CRC unit after `steps` shifts of 0 bits (CTRL = CRC | CRC_IN with
+    `in zero`, shifting right): programs use it as a counter that needs no state
+    of its own, with this value as RESIDUE (dmx_tx.setl)."""
+    c = init
+    mask = (1 << width) - 1
+    for _ in range(steps):
+        c = ((c >> 1) ^ (poly if c & 1 else 0)) & mask
+    return c
+
+
+def dmx_residue(slots, poly=0xB400, init=0xACE1):
+    """RESIDUE for dmx_tx.setl sending a start code and `slots` slots."""
+    return lfsr_after(8 * (slots + 1), poly, init)

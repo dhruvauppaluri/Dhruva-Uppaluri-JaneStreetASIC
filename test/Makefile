@@ -54,7 +54,11 @@ VERILOG_SOURCES += $(PWD)/tb.v
 TOPLEVEL = tb
 
 # List test modules to run, separated by commas and without the .py suffix:
+ifneq ($(GATES),yes)
+COCOTB_TEST_MODULES ?= test,test_setl2,test_random,test_protocols
+else
 COCOTB_TEST_MODULES ?= test,test_setl2,test_random
+endif
 export SETL_MEM
 export PYTHONPATH := $(PWD)/../tools:$(PWD):$(PYTHONPATH)
 

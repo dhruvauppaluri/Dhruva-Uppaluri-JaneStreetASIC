@@ -1,0 +1,20 @@
+; DMX512 controller: sends a whole universe from the tape, over and over, with no
+; host: break, mark-after-break, start code and N slots (250 kbit/s, 8N2).
+; The frame (start code first) is the tape from PBASE:00 on, so 512 slots span
+; three tape pages.  The slot count needs no counter: the CRC unit runs as a
+; free LFSR (CTRL = CRC | CRC_IN, fed 0s by `in zero`, POLY = 0xB400, INIT = 0xACE1)
+; stepped once per data bit, and RESIDUE is its value after 8 x (N + 1) steps
+; (host.dmx_residue(N)); `crcok` after a byte's last bit ends the frame.
+; TA = bit - 1 (4 us), TB = break - 1 (>= 92 us).  MAB = 2 bits.
+; At 48 MHz with the 2-lane barrel, DIV = 23 makes one tick 1 us: TA = 3, TB = 99.
+; slot 0 = TX (to the RS-485 driver; idle high)
+.lane dmx_tx
+x_brk:   set 0=0 timer=TB wait timer                     goto x_mab
+x_mab:   set 0=1 ptr clr timer=TA wait timer             goto x_mab2
+x_mab2:  crc clr timer=TA wait timer                     goto x_ld
+x_ld:    tape rd                                         ; SR <- tape[PTR++] on the next tick
+x_st:    set 0=0 cnt=8 timer=TA wait timer               goto x_bit
+x_bit:   in zero out 0 shift dec timer=TA wait timer     if cnt0 goto x_stop else x_bit
+x_stop:  set 0=1 timer=TA wait timer                     if crcok goto x_end else x_stop2
+x_stop2: timer=TA wait timer                             goto x_ld
+x_end:   timer=TA wait timer                             goto x_brk

@@ -1,0 +1,102 @@
+; 1-Wire device served from the tape, with no host: presence, READ ROM (0x33),
+; SKIP ROM (0xCC), MATCH ROM (0x55), SEARCH ROM (0xF0, the bit / complement /
+; direction exchange, dropping out on a mismatch), then READ SCRATCHPAD (0xBE).
+; Tape at PBASE:00 = the 8 ROM bytes (family, serial, CRC), PBASE:08 = the 9
+; scratchpad bytes.  LBASE page = command table, one-hot: 0x33 -> 0x01,
+; 0xCC -> 0x02, 0x55 -> 0x04, 0xF0 -> 0x08, 0xBE -> 0x10, others 0.
+; Byte boundaries need no counter: the CRC unit is an 8-step ring (CTRL = CRC |
+; CRC_IN, POLY = 0x0080, INIT = RESIDUE = 0x0001, fed 0s by `in zero`), so
+; `crcok` after a shift marks every 8th bit, and the counter counts bytes.
+; One tick = 1 us (as onewire_ctrl.setl).  slot 0 = DQ (open-drain uio pin).
+.pin dq uio0
+.in dq
+.const TSAMP 24     ; master write slot: sample 25 us after the fall
+.const TRSTMIN 200  ; still low this long after the sample: a reset pulse
+.const TPWAIT 19    ; reset over: wait 20 us...
+.const TPLOW 119    ; ...then presence, low for 120 us
+.const TD0 29       ; master read slot, a 0: hold the line low 30 us
+.lane onewire_target
+; ---- reset and presence ----
+o_wait:  set 0=1 wait fall                               goto o_low
+o_low:   timer=TSAMP wait timer                          if pin goto o_wait else o_low2
+o_low2:  timer=TRSTMIN wait edge_or_timer                if pin goto o_wait else o_rst
+o_rst:   wait pin                                        goto o_pw
+o_pw:    timer=TPWAIT wait timer                 goto o_pl
+o_pl:    set 0=0 timer=TPLOW wait timer                  goto o_pr
+o_pr:    set 0=1 cnt=8 wait pin                          goto o_rb
+; ---- receive the ROM command byte (cnt = 8 bits) ----
+o_rb:    wait fall                                       goto o_rs
+o_rs:    timer=TSAMP wait timer                          goto o_rsh
+o_rsh:   shift dec                                       if pin goto o_rhi else o_rlo
+o_rlo:   timer=TRSTMIN wait edge_or_timer                if pin goto o_rhi else o_rst
+o_rhi:                                                   if cnt0 goto o_cmd else o_rb
+o_cmd:   tape lut
+o_c1:    in zero                                         if bit goto rd_rom else o_c2
+o_c2:    in zero shift                                   if bit goto o_fcmd else o_c3
+o_c3:    in zero shift                                   if bit goto mt_rom else o_c4
+o_c4:    in zero shift                                   if bit goto sr_rom else o_wait
+; ---- READ ROM: send 8 bytes from PBASE:00 ----
+rd_rom:  ptr clr
+rd_c:    crc clr
+rd_n:    cnt=8
+rr_ld:   tape rd dec
+rr_bit:  wait fall                                       if bit goto rr_1 else rr_0
+rr_0:    set 0=0 timer=TD0 wait timer                    goto rr_1
+rr_1:    set 0=1 wait pin                                goto rr_sh
+rr_sh:   in zero shift                                   if crcok goto rr_nx else rr_bit
+rr_nx:                                                   if cnt0 goto o_fcmd else rr_ld
+; ---- MATCH ROM: receive 64 bits, each must equal ours ----
+mt_rom:  ptr clr
+mt_c:    crc clr
+mt_n:    cnt=8
+mt_ld:   tape rd dec
+mt_bit:  wait fall                                       goto mt_s
+mt_s:    timer=TSAMP wait timer                          if bit goto mt_1 else mt_0
+mt_1:                                                    if pin goto mt_ok else o_wait
+mt_0:                                                    if pin goto o_wait else mt_lo
+mt_lo:   wait pin                                        goto mt_ok
+mt_ok:   in zero shift                                   if crcok goto mt_nx else mt_bit
+mt_nx:                                                   if cnt0 goto o_fcmd else mt_ld
+; ---- SEARCH ROM: per bit, send it, send its complement, read the direction ----
+sr_rom:  ptr clr
+sr_c:    crc clr
+sr_n:    cnt=8
+sr_ld:   tape rd dec
+sr_bit:  in dq wait fall                                 if bit goto s1_a else s0_a
+s1_a:    wait pin                                        goto s1_b      ; bit 1: release
+s1_b:    wait fall                                       goto s1_b0
+s1_b0:   set 0=0 timer=TD0 wait timer                    goto s1_b1     ; complement 0: hold low
+s1_b1:   set 0=1 wait pin                                goto s1_c
+s1_c:    wait fall                                       goto s1_cs
+s1_cs:   timer=TSAMP wait timer                          if pin goto sr_ok else o_wait
+s0_a:    set 0=0 timer=TD0 wait timer                    goto s0_a1     ; bit 0: hold low
+s0_a1:   set 0=1 wait pin                                goto s0_b
+s0_b:    wait fall                                       goto s0_b1     ; complement 1: release
+s0_b1:   wait pin                                        goto s0_c
+s0_c:    wait fall                                       goto s0_cs
+s0_cs:   timer=TSAMP wait timer                          if pin goto o_wait else s0_lo
+s0_lo:   wait pin                                        goto sr_ok
+sr_ok:   in zero shift                                   if crcok goto sr_nx else sr_bit
+sr_nx:                                                   if cnt0 goto o_wait else sr_ld
+; ---- function command: READ SCRATCHPAD (0xBE) ----
+o_fcmd:  cnt=8
+of_b:    wait fall                                       goto of_s
+of_s:    timer=TSAMP wait timer                          goto of_sh
+of_sh:   shift dec                                       if pin goto of_hi else of_lo
+of_lo:   timer=TRSTMIN wait edge_or_timer                if pin goto of_hi else o_rst
+of_hi:                                                   if cnt0 goto of_cmd else of_b
+of_cmd:  tape lut
+of_c:    in zero shift                                   ; table bit 4 = READ SCRATCHPAD
+of_c2:   in zero shift
+of_c3:   in zero shift
+of_c4:   in zero shift                                   if bit goto sp_rd else o_wait
+sp_rd:   ld 8
+sp_p:    ptr sr
+sp_c:    crc clr
+sp_n:    cnt=9
+sp_ld:   tape rd dec
+sp_bit:  wait fall                                       if bit goto sp_1 else sp_0
+sp_0:    set 0=0 timer=TD0 wait timer                    goto sp_1
+sp_1:    set 0=1 wait pin                                goto sp_sh
+sp_sh:   in zero shift                                   if crcok goto sp_nx else sp_bit
+sp_nx:                                                   if cnt0 goto o_wait else sp_ld

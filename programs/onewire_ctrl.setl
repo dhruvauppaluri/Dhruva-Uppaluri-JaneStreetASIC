@@ -1,0 +1,41 @@
+; 1-Wire controller (standard speed).  One tick = 1 us (48 MHz, 2-lane barrel:
+; DIV = 23); the times below are in ticks.  slot 0 = DQ (open-drain uio pin).
+; Host queue (TX FIFO): 0x01 = RESET, 0x02 = restart the CRC, 0x00 = one data
+; byte follows, which is exchanged LSB first: every bit is a slot
+; that writes it, and the line is sampled 15 us after the slot starts, so a
+; byte of 0xFF reads one.  Every exchanged byte comes back in RX; a reset puts
+; 0x00 (presence) or 0x80 (no device) there.  The CRC unit, fed by the sampled
+; line (CTRL = CRC | CRC_IN, POLY = 0x8C, INIT = 0), runs the Maxim CRC-8 over
+; every byte after a reset or 0x02: it reads 0 after a ROM or scratchpad with a
+; good CRC.  MATCH = MASK = 0x02.
+.pin dq uio0
+.in dq
+.const TLOW 5       ; write-1 / read: low for 6 us
+.const TSAMP 8      ; then 9 us to the sample (15 us after the start)
+.const TREST 53     ; rest of the 70 us slot
+.const T0HOLD 44    ; write-0: low until 60 us
+.const T0REC 9      ; recovery 10 us
+.const TRST 479     ; reset low 480 us
+.const TPDW 69      ; release, sample presence 70 us later
+.const TPREC 409    ; rest of the 480 us
+.lane onewire_ctrl
+c_idle:  set 0=1 wait txready                            goto c_op
+c_op:    pop                                             if bit goto c_rst else c_op2
+c_op2:                                                   if match goto c_cclr else c_dat
+c_cclr:  crc clr                                         goto c_idle
+c_dat:   wait txready                                    goto c_ld
+c_ld:    pop cnt=8
+c_slot:  set 0=0 timer=TLOW wait timer                   if bit goto c_s1 else c_s0
+c_s1:    set 0=1 timer=TSAMP wait timer                  goto c_samp
+c_samp:  shift dec timer=TREST wait timer                if cnt0 goto c_byte else c_slot
+c_s0:    timer=TSAMP wait timer                          goto c_samp0
+c_samp0: shift dec timer=T0HOLD wait timer               goto c_rel
+c_rel:   set 0=1 timer=T0REC wait timer                  if cnt0 goto c_byte else c_slot
+c_byte:  push                                            goto c_idle
+c_rst:   set 0=0 ld 0
+c_rst1:  timer=TRST wait timer                           goto c_rst2
+c_rst2:  set 0=1 timer=TPDW wait timer                   goto c_pres
+c_pres:  shift                                           ; SR = line << 7
+c_pdone: push
+c_pclr:  crc clr
+c_prec:  timer=TPREC wait timer                          goto c_idle

@@ -40,6 +40,7 @@ class Harness:
         self.uio_oe = 0
         self.uio_in = 0xFF
         self.spi_lock = Lock()   # one host SPI transaction at a time
+        self.pre_cycle = None    # optional hook: called each clock after the outputs are read
 
     def _xfer_sync_unsupported(self, data):
         raise RuntimeError("use 'await h.xfer(...)' / Host wrappers in cocotb")
@@ -72,6 +73,8 @@ class Harness:
             self.uo = int(uo_s.lower().replace("x", "0").replace("z", "0"), 2)
             self.uio_out = int(str(d.uio_out.value).lower().replace("x", "0"), 2)
             self.uio_oe = int(d.uio_oe.value)
+            if self.pre_cycle is not None:
+                self.pre_cycle(self)
             chip = (self.uio_out | ~self.uio_oe) & 0xFF
             ext = self.ext
             for a in self.agents.values():

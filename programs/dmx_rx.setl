@@ -1,0 +1,14 @@
+; DMX512 receiver: captures every frame into the tape from PBASE:00 (start code
+; first, then the slots), with no host.  A break looks like a 0x00 with a
+; framing error; it restarts the capture at PBASE:00 and raises the host event,
+; so the host (or another lane) can read a complete universe at any time.
+; TA = bit - 1, TB = round(1.5 * bit) - 2.
+.pin rx ui0
+.in rx
+.lane dmx_rx
+z_idle:  cnt=8 wait !pin                                 goto z_first
+z_first: timer=TB wait timer                             goto z_bit
+z_bit:   shift dec timer=TA wait timer                   if cnt0 goto z_stop else z_bit
+z_stop:                                                  if pin goto z_ok else z_brk
+z_ok:    tape wr                                         goto z_idle
+z_brk:   ptr clr event wait pin                          goto z_idle
