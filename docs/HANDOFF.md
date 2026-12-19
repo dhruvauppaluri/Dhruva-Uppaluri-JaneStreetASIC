@@ -70,13 +70,17 @@ joins VDD! to VDDARRAY!, which are both VPWR by design. VGND checks clean.
 (it also needs `VSRC_LOC_FILES` to mean anything in a tile).
 `physical/analysis/pgcheck.tcl` re-runs the check on any `.odb`.
 
-## Slew and capacitance
+## Slew and capacitance (open, not blocking)
 
-The first routed layout met timing everywhere but had ~700 cell inputs above
+The routed layout meets timing everywhere but reports ~700 cell inputs above
 the library's 2.5 ns transition limit at the slow corner (and ~90 drivers
-above 0.3 pF): placement repairs at the typical corner only, and slow-corner
-transitions are ~1.7x the typical ones. The repair targets are now 1.2 ns and
-0.2 pF with 30 % margins, and wires over 500 µm get buffers.
+above 0.3 pF). LibreLane reports these as warnings. Placement repairs at the
+typical corner only, and slow-corner transitions are ~1.7x the typical ones.
+Tighter repair targets (1.2 ns / 0.2 pF, 30 % margins, buffered wires over
+500 µm) were tried: they routed clean too, but cost 0.76 ns at the slow
+corner (setup -0.63 ns) and left more slew warnings (894), so they were
+reverted. A post-route design repair (`RUN_POST_GRT_DESIGN_REPAIR`, marked
+experimental in LibreLane) is the next thing to try.
 
 ## If it ever needs more margin
 
