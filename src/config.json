@@ -98,6 +98,13 @@
     "core\\.tape\\.sram VPWR VGND VDD! VSS!",
     "core\\.tape\\.sram VPWR VGND VDDARRAY! VSS!"
   ],
+  "//": "Standard-cell libraries with the PDK's default_max_fanout raised from 8 to 32",
+  "//": "(src/lib/README.md): slew and capacitance limits are unchanged",
+  "CELL_LIBS": {
+    "*_typ_1p20V_25C": ["dir::lib/sg13cmos5l_stdcell_typ_1p20V_25C.lib"],
+    "*_fast_1p32V_m40C": ["dir::lib/sg13cmos5l_stdcell_fast_1p32V_m40C.lib"],
+    "*_slow_1p08V_125C": ["dir::lib/sg13cmos5l_stdcell_slow_1p08V_125C.lib"]
+  },
   "//": "setl.sdc: the default constraints plus a false path into the configuration latches",
   "PNR_SDC_FILE": "dir::setl.sdc",
   "SIGNOFF_SDC_FILE": "dir::setl.sdc",
