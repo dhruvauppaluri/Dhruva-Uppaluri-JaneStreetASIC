@@ -239,7 +239,8 @@ module setl_lane #(
     wire        hold_n   = sp_crcclr ? 1'b0 : sp_crcnrd ? 1'b1 : crc_hold;
     wire        upd_en   = did_sh & cfg_ctrl[1] & ~hold_n;
     wire [31:0] crcu0    = crc_step(crc_pre, 1'b0, cfg_poly, cfg_ctrl[3], crcw, crc_mask);
-    wire [31:0] crcu1    = crc_step(crc_pre, 1'b1, cfg_poly, cfg_ctrl[3], crcw, crc_mask);
+    // the other input bit only flips the feedback, i.e. XORs in the (masked) poly
+    wire [31:0] crcu1    = crcu0 ^ (cfg_poly & crc_mask);
     wire [31:0] crc_n    = upd_en ? (crc_b ? crcu1 : crcu0) : crc_pre;
     // run counter: `ones clr` accounts for an inserted stuff bit of opposite polarity
     wire [2:0]  runlen   = cfg_ctrl[6:4];
@@ -389,6 +390,7 @@ module setl_lane #(
         assert(w_ok == (conds[f_wsel] ^ f_winv));
         assert(br   == (conds[f_bsel] ^ f_binv));
         assert(dz   == (dcnt == 8'd0));
+        assert(crcu1 == crc_step(crc_pre, 1'b1, cfg_poly, cfg_ctrl[3], crcw, crc_mask));
     end
 `endif
     wire [8:0] nxt = br ? f_t1 : f_t0;

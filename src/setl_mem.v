@@ -3,7 +3,7 @@
  * (read data appears after the clock edge that samples the address and holds
  * until the next read) -- the IHP 1P SRAM macro behaviour.
  *
- * `define SETL_IHP_SRAM    -> two RM_IHPSG13_1P_512x32_c2_bm_bist macros (512 words)
+ * `define SETL_IHP_SRAM    -> one RM_IHPSG13_1P_512x64_c2_bm_bist macro (512 words)
  * `define SETL_SIM_FULLMEM -> 512-word behavioural array (RTL simulation, FPGA)
  * otherwise               -> 64-word flip-flop array (stock-flow fallback)
  * SPDX-License-Identifier: MIT
@@ -29,30 +29,26 @@ module setl_mem #(
     assign rdata = any_data;
     wire _unused_fm = &{clk, en, we, addr, wdata, bmask, 1'b0};
 `elsif SETL_IHP_SRAM
-    genvar h;
-    generate
-        for (h = 0; h < 2; h = h + 1) begin : g_sram
-            RM_IHPSG13_1P_512x32_c2_bm_bist sram (
-                .A_CLK(clk),
-                .A_MEN(en),
-                .A_WEN(we),
-                .A_REN(~we),
-                .A_ADDR(addr),
-                .A_DIN(wdata[32*h +: 32]),
-                .A_DLY(1'b1),
-                .A_DOUT(rdata[32*h +: 32]),
-                .A_BM(bmask[32*h +: 32]),
-                .A_BIST_CLK(1'b0),
-                .A_BIST_EN(1'b0),
-                .A_BIST_MEN(1'b0),
-                .A_BIST_WEN(1'b0),
-                .A_BIST_REN(1'b0),
-                .A_BIST_ADDR(9'd0),
-                .A_BIST_DIN(32'd0),
-                .A_BIST_BM(32'd0)
-            );
-        end
-    endgenerate
+    // one 512 x 64 macro: a single pin face (all of its pins are on one edge)
+    RM_IHPSG13_1P_512x64_c2_bm_bist sram (
+        .A_CLK(clk),
+        .A_MEN(en),
+        .A_WEN(we),
+        .A_REN(~we),
+        .A_ADDR(addr),
+        .A_DIN(wdata),
+        .A_DLY(1'b1),
+        .A_DOUT(rdata),
+        .A_BM(bmask),
+        .A_BIST_CLK(1'b0),
+        .A_BIST_EN(1'b0),
+        .A_BIST_MEN(1'b0),
+        .A_BIST_WEN(1'b0),
+        .A_BIST_REN(1'b0),
+        .A_BIST_ADDR(9'd0),
+        .A_BIST_DIN(64'd0),
+        .A_BIST_BM(64'd0)
+    );
 `elsif SETL_SIM_FULLMEM
     // simulation: full 512-word behavioural array
     reg [63:0] ram [0:511];

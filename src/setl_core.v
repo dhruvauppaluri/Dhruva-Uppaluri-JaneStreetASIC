@@ -51,32 +51,33 @@ module setl_core (
     reg [7:0]  ev, ovf;
     wire [7:0] flag;
 
-    // per-lane configuration
-    reg  [7:0] c_ctrl  [0:NL-1];
-    reg [31:0] c_poly  [0:NL-1];
-    reg [31:0] c_cinit [0:NL-1];
-    reg [31:0] c_cres  [0:NL-1];
-    reg [8:0]  c_start [0:NL-1];
-    reg [7:0]  c_div   [0:NL-1];
+    // per-lane configuration: setl_cfg registers (latches in the chip), except
+    // TA / TB, which the lane also writes (timing learning)
+    wire  [7:0] c_ctrl  [0:NL-1];
+    wire [31:0] c_poly  [0:NL-1];
+    wire [31:0] c_cinit [0:NL-1];
+    wire [31:0] c_cres  [0:NL-1];
+    wire [8:0]  c_start [0:NL-1];
+    wire [7:0]  c_div   [0:NL-1];
     reg [15:0] c_ta    [0:NL-1];
     reg [15:0] c_tb    [0:NL-1];
-    reg [7:0]  c_omap  [0:4*NL-1];
-    reg [3:0]  c_oinit [0:NL-1];
-    reg [7:0]  c_match [0:NL-1];
-    reg [7:0]  c_mask  [0:NL-1];
-    reg [3:0]  c_link  [0:NL-1];
-    reg [2:0]  c_pbase [0:NL-1];
-    reg [2:0]  c_lbase [0:NL-1];
+    wire [7:0]  c_omap  [0:4*NL-1];
+    wire [3:0]  c_oinit [0:NL-1];
+    wire [7:0]  c_match [0:NL-1];
+    wire [7:0]  c_mask  [0:NL-1];
+    wire [3:0]  c_link  [0:NL-1];
+    wire [2:0]  c_pbase [0:NL-1];
+    wire [2:0]  c_lbase [0:NL-1];
     // bit engine configuration (full lanes)
-    reg  [4:0] c_crcw  [0:NFULL-1];
-    reg [7:0]  c_bec2  [0:NFULL-1];
-    reg [15:0] c_per   [0:NFULL-1];
-    reg [4:0]  c_isel  [0:NFULL-1];
-    reg [4:0]  c_csel  [0:NFULL-1];
-    reg [7:0]  c_sync  [0:NFULL-1];
-    reg [7:0]  c_smask [0:NFULL-1];
-    reg [3:0]  c_cskip [0:NFULL-1];
-    reg [7:0]  c_idle  [0:NFULL-1];
+    wire  [4:0] c_crcw  [0:NFULL-1];
+    wire [7:0]  c_bec2  [0:NFULL-1];
+    wire [15:0] c_per   [0:NFULL-1];
+    wire [4:0]  c_isel  [0:NFULL-1];
+    wire [4:0]  c_csel  [0:NFULL-1];
+    wire [7:0]  c_sync  [0:NFULL-1];
+    wire [7:0]  c_smask [0:NFULL-1];
+    wire [3:0]  c_cskip [0:NFULL-1];
+    wire [7:0]  c_idle  [0:NFULL-1];
 
     // host write decode: pages 0 and 1 are the legacy map of lanes 0-3 and 4-7
     wire       we_leg = reg_we && reg_wpage[1] == 1'b0;
@@ -104,6 +105,8 @@ module setl_core (
     wire [8*NL-1:0] rx_head_v;
     wire [5*NL-1:0] rx_level_v, tx_level_v;
     wire [NL-1:0] host_push_v, host_pop_v;
+    wire [NL-1:0] rxne_v, rs_v, pc8;      // RX FIFO not empty; read pops RX; PC bit 8
+    wire [8*NL-1:0] lrd_v;                // each lane's read byte
     reg  [NL-1:0] link_push, link_pop;
     reg  [8*NL-1:0] link_data;
     wire [63:0] mem_rdata;
@@ -124,6 +127,67 @@ module setl_core (
         for (i = 0; i < NL; i = i + 1) begin : g_lane
             localparam FULL = (i < NFULL) ? 1 : 0;
             localparam integer FI = i % NFULL;
+            // ---- this lane's configuration registers (host writes; same decode as the
+            // register map in tools/setl/isa.py)
+            localparam [2:0] WI = i;
+            wire       wl_me = we_lane && wl == WI;     // legacy lane registers 0x00-0x3F
+            wire       wc_me = we_lcrc && wcl == WI;    // legacy CRC registers 0xA0-0xBF
+            wire       wx_me = we_xl && xl == WI;       // page 2 lane registers
+            wire       wh_me = we_xc && xc == WI;       // page 2 CRC upper halves
+            wire [3:0] wa = reg_waddr[3:0];
+            wire [7:0] wd = reg_wdata;
+            wire [7:0] st_lo;
+            wire       st_hi;
+            wire [15:0] poly_lo, cinit_lo, cres_lo;
+            wire [15:0] poly_hi, cinit_hi, cres_hi;
+            setl_cfg #(.W(8)) r_ctrl  (.clk(clk), .rst_n(rst_n), .we(wl_me && wa == 4'h0), .d(wd), .q(c_ctrl[i]));
+            setl_cfg #(.W(8)) r_st0   (.clk(clk), .rst_n(rst_n), .we(wl_me && wa == 4'h1), .d(wd), .q(st_lo));
+            setl_cfg #(.W(1)) r_st1   (.clk(clk), .rst_n(rst_n), .we(wl_me && wa == 4'h2), .d(wd[0]), .q(st_hi));
+            setl_cfg #(.W(8)) r_div   (.clk(clk), .rst_n(rst_n), .we(wl_me && wa == 4'h3), .d(wd), .q(c_div[i]));
+            setl_cfg #(.W(4), .RST(4'hF)) r_oinit
+                                      (.clk(clk), .rst_n(rst_n), .we(wl_me && wa == 4'hC), .d(wd[3:0]), .q(c_oinit[i]));
+            setl_cfg #(.W(8)) r_match (.clk(clk), .rst_n(rst_n), .we(wl_me && wa == 4'hD), .d(wd), .q(c_match[i]));
+            setl_cfg #(.W(8)) r_mask  (.clk(clk), .rst_n(rst_n), .we(wl_me && wa == 4'hE), .d(wd), .q(c_mask[i]));
+            setl_cfg #(.W(8)) r_pl0 (.clk(clk), .rst_n(rst_n), .we(wc_me && reg_waddr[2:0] == 3'd0), .d(wd), .q(poly_lo[7:0]));
+            setl_cfg #(.W(8)) r_pl1 (.clk(clk), .rst_n(rst_n), .we(wc_me && reg_waddr[2:0] == 3'd1), .d(wd), .q(poly_lo[15:8]));
+            setl_cfg #(.W(8)) r_il0 (.clk(clk), .rst_n(rst_n), .we(wc_me && reg_waddr[2:0] == 3'd2), .d(wd), .q(cinit_lo[7:0]));
+            setl_cfg #(.W(8)) r_il1 (.clk(clk), .rst_n(rst_n), .we(wc_me && reg_waddr[2:0] == 3'd3), .d(wd), .q(cinit_lo[15:8]));
+            setl_cfg #(.W(8)) r_rl0 (.clk(clk), .rst_n(rst_n), .we(wc_me && reg_waddr[2:0] == 3'd4), .d(wd), .q(cres_lo[7:0]));
+            setl_cfg #(.W(8)) r_rl1 (.clk(clk), .rst_n(rst_n), .we(wc_me && reg_waddr[2:0] == 3'd5), .d(wd), .q(cres_lo[15:8]));
+            setl_cfg #(.W(4)) r_link  (.clk(clk), .rst_n(rst_n), .we(wx_me && wa == 4'hA), .d(wd[3:0]), .q(c_link[i]));
+            setl_cfg #(.W(3)) r_pbase (.clk(clk), .rst_n(rst_n), .we(wx_me && wa == 4'hB), .d(wd[2:0]), .q(c_pbase[i]));
+            setl_cfg #(.W(3)) r_lbase (.clk(clk), .rst_n(rst_n), .we(wx_me && wa == 4'hB), .d(wd[6:4]), .q(c_lbase[i]));
+            genvar m;
+            for (m = 0; m < 4; m = m + 1) begin : g_omap
+                setl_cfg #(.W(8), .RST(8'h1F)) r_omap
+                    (.clk(clk), .rst_n(rst_n), .we(wl_me && wa == 4'h8 + m), .d(wd), .q(c_omap[4*i + m]));
+            end
+            if (FULL) begin : g_full_cfg
+                // CRC upper halves and the bit engine: full lanes only
+                setl_cfg #(.W(8)) r_ph0 (.clk(clk), .rst_n(rst_n), .we(wh_me && reg_waddr[2:0] == 3'd0), .d(wd), .q(poly_hi[7:0]));
+                setl_cfg #(.W(8)) r_ph1 (.clk(clk), .rst_n(rst_n), .we(wh_me && reg_waddr[2:0] == 3'd1), .d(wd), .q(poly_hi[15:8]));
+                setl_cfg #(.W(8)) r_ih0 (.clk(clk), .rst_n(rst_n), .we(wh_me && reg_waddr[2:0] == 3'd2), .d(wd), .q(cinit_hi[7:0]));
+                setl_cfg #(.W(8)) r_ih1 (.clk(clk), .rst_n(rst_n), .we(wh_me && reg_waddr[2:0] == 3'd3), .d(wd), .q(cinit_hi[15:8]));
+                setl_cfg #(.W(8)) r_rh0 (.clk(clk), .rst_n(rst_n), .we(wh_me && reg_waddr[2:0] == 3'd4), .d(wd), .q(cres_hi[7:0]));
+                setl_cfg #(.W(8)) r_rh1 (.clk(clk), .rst_n(rst_n), .we(wh_me && reg_waddr[2:0] == 3'd5), .d(wd), .q(cres_hi[15:8]));
+                setl_cfg #(.W(8)) r_bec2 (.clk(clk), .rst_n(rst_n), .we(wx_me && wa == 4'h1), .d(wd), .q(c_bec2[FI]));
+                setl_cfg #(.W(8)) r_per0 (.clk(clk), .rst_n(rst_n), .we(wx_me && wa == 4'h2), .d(wd), .q(c_per[FI][7:0]));
+                setl_cfg #(.W(8)) r_per1 (.clk(clk), .rst_n(rst_n), .we(wx_me && wa == 4'h3), .d(wd), .q(c_per[FI][15:8]));
+                setl_cfg #(.W(5)) r_isel (.clk(clk), .rst_n(rst_n), .we(wx_me && wa == 4'h4), .d(wd[4:0]), .q(c_isel[FI]));
+                setl_cfg #(.W(5)) r_csel (.clk(clk), .rst_n(rst_n), .we(wx_me && wa == 4'h5), .d(wd[4:0]), .q(c_csel[FI]));
+                setl_cfg #(.W(8)) r_sync (.clk(clk), .rst_n(rst_n), .we(wx_me && wa == 4'h6), .d(wd), .q(c_sync[FI]));
+                setl_cfg #(.W(8)) r_smsk (.clk(clk), .rst_n(rst_n), .we(wx_me && wa == 4'h7), .d(wd), .q(c_smask[FI]));
+                setl_cfg #(.W(4)) r_cskp (.clk(clk), .rst_n(rst_n), .we(wx_me && wa == 4'h8), .d(wd[3:0]), .q(c_cskip[FI]));
+                setl_cfg #(.W(8)) r_idle (.clk(clk), .rst_n(rst_n), .we(wx_me && wa == 4'h9), .d(wd), .q(c_idle[FI]));
+                setl_cfg #(.W(5), .RST(5'd15)) r_crcw
+                                         (.clk(clk), .rst_n(rst_n), .we(wx_me && wa == 4'hE), .d(wd[4:0]), .q(c_crcw[FI]));
+            end else begin : g_light_cfg
+                assign poly_hi = 16'd0; assign cinit_hi = 16'd0; assign cres_hi = 16'd0;
+            end
+            assign c_start[i] = {st_hi, st_lo};
+            assign c_poly[i]  = {poly_hi, poly_lo};
+            assign c_cinit[i] = {cinit_hi, cinit_lo};
+            assign c_cres[i]  = {cres_hi, cres_lo};
             wire slot_me = (slot == i) && (mode8 || (mode4 && i < 4) || i < 2);
             wire [3:0] grp_flags = flag[(i & 4) +: 4];
             wire [31:0] in_vec = {1'b1, 1'b0, bend[i], brdy[i], grp_flags, flag[i ^ 4], uo_q, s2};
@@ -182,6 +246,61 @@ module setl_core (
             assign host_push_v[i] = we_lane && wl == i && reg_waddr[3:0] == 4'hF;
             assign host_pop_v[i]  = reg_commit && reg_cpage[1] == 1'b0 && {reg_cpage[0], reg_caddr[5:4]} == i &&
                                     reg_caddr < 8'h40 && reg_caddr[3:0] == 4'hF;
+
+            // ---- this lane's read byte: zero unless the read address names this lane
+            localparam [2:0] LI = i;
+            wire [4:0] rxl = rx_level_v[5*i +: 5];
+            wire [4:0] txl = tx_level_v[5*i +: 5];
+            wire [2:0] rx7 = (rxl > 5'd7) ? 3'd7 : rxl[2:0];
+            wire [2:0] tx7 = (txl > 5'd7) ? 3'd7 : txl[2:0];
+            wire [31:0] lcrc = crc_v[32*i +: 32];
+            wire [10:0] lptr = ptr_v[11*i +: 11];
+            wire        grp = reg_rpage[1] == 1'b0 && reg_rpage[0] == LI[2];
+            wire        lsel = grp && reg_raddr < 8'h40 && reg_raddr[5:4] == LI[1:0];
+            reg  [7:0]  lrd;
+            assign rxne_v[i] = rxl != 5'd0;
+            assign rs_v[i]   = lsel && reg_raddr[3:0] == 4'hF && rxne_v[i];
+            assign pc8[i]    = pc_v[9*i + 8];
+            always @(*) begin
+                lrd = 8'h00;
+                if (lsel) begin
+                    case (reg_raddr[3:0])
+                        4'h1: lrd = c_start[i][7:0];
+                        4'h2: lrd = {7'd0, c_start[i][8]};
+                        4'h3: lrd = c_div[i];
+                        4'h4: lrd = c_ta[i][7:0];
+                        4'h5: lrd = c_ta[i][15:8];
+                        4'h6: lrd = c_tb[i][7:0];
+                        4'h7: lrd = c_tb[i][15:8];
+                        4'hF: lrd = rxne_v[i] ? rx_head_v[8*i +: 8] : 8'h00;
+                        default: lrd = 8'h00;   // CTRL, OMAP, OUTINIT, MATCH, MASK: write-only
+                    endcase
+                end else if (grp && reg_raddr[1:0] == LI[1:0] && reg_raddr[7:4] == 4'h8 && reg_raddr[3]) begin
+                    lrd = reg_raddr[2] ? pc_v[9*i +: 8]                          // 0x8C-0x8F
+                                       : {ovf[i], ev[i], rx7, tx7};             // 0x88-0x8B
+                end else if (grp && reg_raddr[1:0] == LI[1:0] && reg_raddr[7:3] == 5'b10010) begin
+                    lrd = reg_raddr[2] ? cnt_v[8*i +: 8] : sr_v[8*i +: 8];      // 0x94 / 0x90
+                end else if (grp && reg_raddr[7:3] == 5'b11000 && reg_raddr[2:1] == LI[1:0]) begin
+                    lrd = reg_raddr[0] ? {3'd0, rxl} : {ovf[i], ev[i], 1'b0, txl};   // 0xC0-0xC7
+                end else if (grp && reg_raddr[7:5] == 3'b101 && reg_raddr[2:1] == 2'b11 &&
+                             reg_raddr[4:3] == LI[1:0]) begin
+                    lrd = reg_raddr[0] ? lcrc[15:8] : lcrc[7:0];                   // 0xA6 ... 0xBF
+                end else if (reg_rpage == 2'd2 && reg_raddr[7] == 1'b0 && reg_raddr[6:4] == LI) begin
+                    case (reg_raddr[3:0])
+                        4'h0: lrd = bectrl_v[8*i +: 8];
+                        4'hA: lrd = {4'd0, c_link[i]};
+                        4'hB: lrd = {1'b0, c_lbase[i], 1'b0, c_pbase[i]};
+                        4'hC: lrd = lptr[7:0];
+                        4'hD: lrd = {5'd0, lptr[10:8]};
+                        4'hF: lrd = {3'd0, bstat_v[5*i +: 5]};
+                        default: lrd = 8'h00;   // engine configuration: write-only
+                    endcase
+                end else if (reg_rpage == 2'd2 && reg_raddr[7:6] == 2'b10 && reg_raddr[5:3] == LI &&
+                             reg_raddr[2:1] == 2'b11) begin
+                    lrd = reg_raddr[0] ? lcrc[31:24] : lcrc[23:16];
+                end
+            end
+            assign lrd_v[8*i +: 8] = lrd;
         end
     endgenerate
 
@@ -198,7 +317,7 @@ module setl_core (
         lok = 8'd0; sl = 3'd0;
         for (g = 0; g < NL; g = g + 1) begin
             sl = c_link[g][2:0];
-            lok[g] = c_link[g][3] && rx_level_v[5*sl +: 5] != 5'd0 &&
+            lok[g] = c_link[g][3] && rxne_v[sl] &&
                      tx_level_v[5*g +: 5] != ((g < NFULL) ? 5'd8 : 5'd4) &&
                      !host_push_v[g] && !host_pop_v[sl];
         end
@@ -273,18 +392,8 @@ module setl_core (
             mode4 <= 1'b0; mode8 <= 1'b0; run <= 8'd0; hflag <= 8'd0; slot <= 3'd0;
             ev <= 8'd0; ovf <= 8'd0;
             for (k = 0; k < NL; k = k + 1) begin
-                c_ctrl[k] <= 8'd0; c_start[k] <= 9'd0; c_div[k] <= 8'd0;
-                c_poly[k] <= 32'd0; c_cinit[k] <= 32'd0; c_cres[k] <= 32'd0;
-                c_ta[k] <= 16'd0; c_tb[k] <= 16'd0; c_oinit[k] <= 4'hF;
-                c_match[k] <= 8'd0; c_mask[k] <= 8'd0;
-                c_link[k] <= 4'd0; c_pbase[k] <= 3'd0; c_lbase[k] <= 3'd0;
+                c_ta[k] <= 16'd0; c_tb[k] <= 16'd0;
             end
-            for (k = 0; k < NFULL; k = k + 1) begin
-                c_crcw[k] <= 5'd15;
-                c_bec2[k] <= 8'd0; c_per[k] <= 16'd0; c_isel[k] <= 5'd0; c_csel[k] <= 5'd0;
-                c_sync[k] <= 8'd0; c_smask[k] <= 8'd0; c_cskip[k] <= 4'd0; c_idle[k] <= 8'd0;
-            end
-            for (k = 0; k < 4 * NL; k = k + 1) c_omap[k] <= 8'h1F;
         end else begin
             slot <= mode8 ? slot + 3'd1 : mode4 ? {1'b0, slot[1:0] + 2'd1} : {2'd0, ~slot[0]};
             ev  <= ev | ev_set;
@@ -295,20 +404,11 @@ module setl_core (
             end
             if (we_lane) begin
                 case (reg_waddr[3:0])
-                    4'h0: c_ctrl[wl] <= reg_wdata;
-                    4'h1: c_start[wl][7:0] <= reg_wdata;
-                    4'h2: c_start[wl][8] <= reg_wdata[0];
-                    4'h3: c_div[wl] <= reg_wdata;
                     4'h4: c_ta[wl][7:0] <= reg_wdata;
                     4'h5: c_ta[wl][15:8] <= reg_wdata;
                     4'h6: c_tb[wl][7:0] <= reg_wdata;
                     4'h7: c_tb[wl][15:8] <= reg_wdata;
-                    4'h8, 4'h9, 4'hA, 4'hB:
-                          c_omap[{wl, reg_waddr[1:0]}] <= reg_wdata;
-                    4'hC: c_oinit[wl] <= reg_wdata[3:0];
-                    4'hD: c_match[wl] <= reg_wdata;
-                    4'hE: c_mask[wl] <= reg_wdata;
-                    default: ;  // 4'hF: TX FIFO push (inside the lane)
+                    default: ;  // the other lane registers are setl_cfg; 4'hF: TX FIFO push
                 endcase
             end
             if (we_leg && reg_waddr == 8'h80 && !wg) begin
@@ -321,50 +421,6 @@ module setl_core (
                 if (reg_wdata[6]) ev[{wg, reg_waddr[1:0]}] <= ev_set[{wg, reg_waddr[1:0]}];
                 if (reg_wdata[7]) ovf[{wg, reg_waddr[1:0]}] <= ovf_set[{wg, reg_waddr[1:0]}];
             end
-            if (we_lcrc) begin
-                case (reg_waddr[2:0])
-                    3'd0: c_poly[wcl][7:0]   <= reg_wdata;
-                    3'd1: c_poly[wcl][15:8]  <= reg_wdata;
-                    3'd2: c_cinit[wcl][7:0]  <= reg_wdata;
-                    3'd3: c_cinit[wcl][15:8] <= reg_wdata;
-                    3'd4: c_cres[wcl][7:0]   <= reg_wdata;
-                    3'd5: c_cres[wcl][15:8]  <= reg_wdata;
-                    default: ;                  // 6, 7: CRC (inside the lane)
-                endcase
-            end
-            if (we_xl) begin
-                case (reg_waddr[3:0])
-                    4'hA: c_link[xl]  <= reg_wdata[3:0];
-                    4'hB: begin c_pbase[xl] <= reg_wdata[2:0]; c_lbase[xl] <= reg_wdata[6:4]; end
-                    default: ;
-                endcase
-            end
-            if (we_xl && xl < NFULL) begin           // engine registers: full lanes only
-                case (reg_waddr[3:0])
-                    4'h1: c_bec2[xl[0]]  <= reg_wdata;
-                    4'h2: c_per[xl[0]][7:0]  <= reg_wdata;
-                    4'h3: c_per[xl[0]][15:8] <= reg_wdata;
-                    4'h4: c_isel[xl[0]]  <= reg_wdata[4:0];
-                    4'h5: c_csel[xl[0]]  <= reg_wdata[4:0];
-                    4'h6: c_sync[xl[0]]  <= reg_wdata;
-                    4'h7: c_smask[xl[0]] <= reg_wdata;
-                    4'h8: c_cskip[xl[0]] <= reg_wdata[3:0];
-                    4'h9: c_idle[xl[0]]  <= reg_wdata;
-                    4'hE: c_crcw[xl[0]]  <= reg_wdata[4:0];
-                    default: ;      // 0 BE_CTRL, C/D PTR, F BE_STAT live in the lane
-                endcase
-            end
-            if (we_xc && xc < NFULL) begin           // 32-bit CRCs: full lanes only
-                case (reg_waddr[2:0])
-                    3'd0: c_poly[xc][23:16]  <= reg_wdata;
-                    3'd1: c_poly[xc][31:24]  <= reg_wdata;
-                    3'd2: c_cinit[xc][23:16] <= reg_wdata;
-                    3'd3: c_cinit[xc][31:24] <= reg_wdata;
-                    3'd4: c_cres[xc][23:16]  <= reg_wdata;
-                    3'd5: c_cres[xc][31:24]  <= reg_wdata;
-                    default: ;
-                endcase
-            end
             for (k = 0; k < NL; k = k + 1) begin
                 if (ta_we[k]) c_ta[k] <= t_wdata_v[16*k +: 16];
                 if (tb_we[k]) c_tb[k] <= t_wdata_v[16*k +: 16];
@@ -372,91 +428,42 @@ module setl_core (
         end
     end
 
-    function [2:0] sat7;
-        input [4:0] lv;
-        sat7 = (lv > 5'd7) ? 3'd7 : lv[2:0];
-    endfunction
-
-    // register read mux
+    // register read: every lane forms its own read byte from its own registers
+    // (lrd_v, in the lane loop above), so the read path gathers one byte per lane
+    // rather than every readable bit of every lane into a central mux
     wire       rg = reg_rpage[0];
-    wire [2:0] rl = {rg, reg_raddr[5:4]};
-    wire [2:0] gl = {rg, reg_raddr[1:0]};
-    wire [2:0] cl = {rg, reg_raddr[4:3]};
-    wire [2:0] ll = {rg, reg_raddr[2:1]};
-    wire [2:0] rxl = reg_raddr[6:4];
-    wire [2:0] rxc = reg_raddr[5:3];
-    assign rside = (reg_rpage[1] == 1'b0) && (reg_raddr < 8'h40) && (reg_raddr[3:0] == 4'hF) &&
-                   (rx_level_v[5*rl +: 5] != 5'd0);
+    reg  [7:0] lrd_or;
+    integer q;
+    always @(*) begin
+        lrd_or = 8'h00;
+        for (q = 0; q < NL; q = q + 1) lrd_or = lrd_or | lrd_v[8*q +: 8];
+    end
+    assign rside = |rs_v;
     always @(*) begin
         rdata = 8'h00;
         if (reg_rpage[1] == 1'b0) begin
-            if (reg_raddr < 8'h40) begin
-                case (reg_raddr[3:0])
-                    4'h1: rdata = c_start[rl][7:0];
-                    4'h2: rdata = {7'd0, c_start[rl][8]};
-                    4'h3: rdata = c_div[rl];
-                    4'h4: rdata = c_ta[rl][7:0];
-                    4'h5: rdata = c_ta[rl][15:8];
-                    4'h6: rdata = c_tb[rl][7:0];
-                    4'h7: rdata = c_tb[rl][15:8];
-                    4'hF: rdata = (rx_level_v[5*rl +: 5] != 5'd0) ? rx_head_v[8*rl +: 8] : 8'h00;
-                    default: rdata = 8'h00;   // CTRL, OMAP, OUTINIT, MATCH, MASK: write-only
-                endcase
-            end else begin
-                case (reg_raddr)
-                    8'h80: rdata = {6'd0, mode8, mode4};
-                    8'h81: rdata = {4'd0, run[4*rg +: 4]};
-                    8'h82: rdata = 8'h5E;
-                    8'h83: rdata = 8'h02;
-                    8'h84: rdata = {flag[4*rg +: 4], ev[4*rg +: 4]};
-                    8'h85: rdata = {4'd0, hflag[4*rg +: 4]};
-                    8'h86: rdata = {5'd0, hosterr_in};
-                    8'h88, 8'h89, 8'h8A, 8'h8B:
-                           rdata = {ovf[gl], ev[gl], sat7(rx_level_v[5*gl +: 5]), sat7(tx_level_v[5*gl +: 5])};
-                    8'hC0, 8'hC2, 8'hC4, 8'hC6:
-                           rdata = {ovf[ll], ev[ll], 1'b0, tx_level_v[5*ll +: 5]};
-                    8'hC1, 8'hC3, 8'hC5, 8'hC7:
-                           rdata = {3'd0, rx_level_v[5*ll +: 5]};
-                    8'h8C, 8'h8D, 8'h8E, 8'h8F: rdata = pc_v[9*gl +: 8];
-                    8'h90, 8'h91, 8'h92, 8'h93: rdata = sr_v[8*gl +: 8];
-                    8'h94, 8'h95, 8'h96, 8'h97: rdata = cnt_v[8*gl +: 8];
-                    8'h98: rdata = rg ? {4'd0, pc_v[71], pc_v[62], pc_v[53], pc_v[44]}
-                                      : {4'd0, pc_v[35], pc_v[26], pc_v[17], pc_v[8]};
-                    8'hA6, 8'hAE, 8'hB6, 8'hBE: rdata = crc_v[32*cl +: 8];
-                    8'hA7, 8'hAF, 8'hB7, 8'hBF: rdata = crc_v[32*cl + 8 +: 8];
-                    default: rdata = 8'h00;
-                endcase
-            end
+            case (reg_raddr)
+                8'h80: rdata = {6'd0, mode8, mode4};
+                8'h81: rdata = {4'd0, run[4*rg +: 4]};
+                8'h82: rdata = 8'h5E;
+                8'h83: rdata = 8'h02;
+                8'h84: rdata = {flag[4*rg +: 4], ev[4*rg +: 4]};
+                8'h85: rdata = {4'd0, hflag[4*rg +: 4]};
+                8'h86: rdata = {5'd0, hosterr_in};
+                8'h98: rdata = {4'd0, pc8[4*rg +: 4]};
+                default: rdata = 8'h00;
+            endcase
         end else if (reg_rpage == 2'd2) begin
-            if (reg_raddr[7] == 1'b0) begin
-                // engine configuration is write-only; control, status, PTR, link
-                // and tape read back
-                case (reg_raddr[3:0])
-                    4'h0: rdata = bectrl_v[8*rxl +: 8];
-                    4'hA: rdata = {4'd0, c_link[rxl]};
-                    4'hB: rdata = {1'b0, c_lbase[rxl], 1'b0, c_pbase[rxl]};
-                    4'hC: rdata = ptr_v[11*rxl +: 8];
-                    4'hD: rdata = {5'd0, ptr_v[11*rxl + 8 +: 3]};
-                    4'hF: rdata = {3'd0, bstat_v[5*rxl +: 5]};
-                    default: rdata = 8'h00;
-                endcase
-            end else if (reg_raddr[6] == 1'b0) begin
-                case (reg_raddr[2:0])
-                    3'd6: rdata = crc_v[32*rxc + 16 +: 8];
-                    3'd7: rdata = crc_v[32*rxc + 24 +: 8];
-                    default: rdata = 8'h00;      // POLY, INIT, RESIDUE: write-only
-                endcase
-            end else begin
-                case (reg_raddr)
-                    8'hC0: rdata = run;
-                    8'hC1: rdata = 8'h52;
-                    8'hC2: rdata = ev;
-                    8'hC3: rdata = flag;
-                    8'hC4: rdata = {6'd0, mode8, mode4};
-                    default: rdata = 8'h00;
-                endcase
-            end
+            case (reg_raddr)
+                8'hC0: rdata = run;
+                8'hC1: rdata = 8'h52;
+                8'hC2: rdata = ev;
+                8'hC3: rdata = flag;
+                8'hC4: rdata = {6'd0, mode8, mode4};
+                default: rdata = 8'h00;
+            endcase
         end
+        rdata = rdata | lrd_or;
     end
 
     // output-map registers for the pin router

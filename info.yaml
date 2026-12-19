@@ -21,6 +21,7 @@ project:
     - "setl_core.v"
     - "setl_lane.v"
     - "setl_fifo.v"
+    - "setl_cfg.v"
     - "setl_host.v"
     - "setl_mem.v"
     - "setl_tape.v"
