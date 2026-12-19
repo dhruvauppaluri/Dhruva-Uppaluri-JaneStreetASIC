@@ -293,3 +293,26 @@ def usb_device_tape(vid=0x1209, pid=0x0001, product="Splice",
 def nmea_hex_table():
     """The LBASE page of nmea_tx.setl: x -> the ASCII hex digit of x & 15."""
     return bytes(ord("0123456789ABCDEF"[x & 15]) for x in range(256))
+
+
+PD_4B5B = [0x1E, 0x09, 0x14, 0x15, 0x0A, 0x0B, 0x0E, 0x0F,
+           0x12, 0x13, 0x16, 0x17, 0x1A, 0x1B, 0x1C, 0x1D]
+
+
+def pd_symbol_table():
+    """The LBASE page of pd_tx.setl: x -> 0x20 | 4b5b(x & 15) (the 0x20 is the
+    sentinel that ends the symbol)."""
+    return bytes(0x20 | PD_4B5B[x & 15] for x in range(256))
+
+
+def pd_message(header, objects=()):
+    """The tape page of pd_tx.setl for a message: [n, nibbles...] of the
+    16-bit header, the 32-bit data objects and the CRC-32 (all little-endian,
+    least significant nibble first)."""
+    import zlib
+    raw = header.to_bytes(2, "little") + b"".join(o.to_bytes(4, "little") for o in objects)
+    raw += zlib.crc32(raw).to_bytes(4, "little")
+    nib = []
+    for v in raw:
+        nib += [v & 15, v >> 4]
+    return bytes([len(nib)] + nib), raw

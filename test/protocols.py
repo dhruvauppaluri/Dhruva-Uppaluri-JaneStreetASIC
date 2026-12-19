@@ -1254,3 +1254,35 @@ def stepper(b):
     st, d = pd.Wave(b.la.edges("uo0", t0)), pd.Wave(b.la.edges("uo1", t0))
     pos = sum(-1 if d.at(s0) else 1 for s0, n in st.pulses(1))
     assert pos == 10 - 5 + 3 and len(st.pulses(1)) == 18, (pos, len(st.pulses(1)))
+
+
+# ------------------------------------------------------------------ USB Power Delivery
+@protocol
+def usb_pd(b):
+    """USB Power Delivery on the CC line: a Request message (a sink asking a
+    source for 5 V) in BMC with preamble, SOP, 4b5b symbols and EOP; the
+    decoder checks the line coding, the K-codes and the CRC-32."""
+    import zlib
+    from setl.host import pd_symbol_table, pd_message
+    img, s = src("pd_tx.setl", 0)
+    yield b.host.load_image(img)
+    hdr = (1 << 12) | (0 << 9) | (2 << 6) | 0x02         # 1 object, ID 0, PD 3.0, Request
+    rdo = (1 << 28) | (100 << 10) | 100                   # object 1, 1 A operating / max
+    tape, raw = pd_message(hdr, [rdo])
+    yield b.host.write_tape(0x100, tape)
+    yield b.host.write_tape(0x000, pd_symbol_table())
+    half = 20
+    yield b.host.config_lane(0, start=s["idle"], ta=half - 1, outmap=["uo0"], outinit=0,
+                             match=0x01, mask=0xFF)
+    yield b.host.config_tape(0, pbase=1, lbase=0)
+    t0 = b.cycle
+    yield b.host.run(1)
+    yield b.host.write_reg(isa.G_HFLAG, 1)
+    yield b.wait((64 + 20 + 5 * len(raw) * 2 + 10) * 2 * half * 2)
+    yield b.host.write_reg(isa.G_HFLAG, 0)
+    pre, syms = pd.pd_decode(b.la.edges("uo0", t0), 4 * half)
+    assert pre == [k & 1 for k in range(64)], pre
+    assert syms[:4] == ["S1", "S1", "S1", "S2"] and syms[-1] == "EOP", syms
+    nib = syms[4:-1]
+    data = bytes(nib[2 * i] | (nib[2 * i + 1] << 4) for i in range(len(nib) // 2))
+    assert data == raw and zlib.crc32(data[:-4]).to_bytes(4, "little") == data[-4:], data.hex()

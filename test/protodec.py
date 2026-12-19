@@ -1185,3 +1185,39 @@ def rc5_decode(edges, half, active=1):
         while i < len(bursts) and bursts[i][0] < end:
             i += 1
     return out
+
+
+# ------------------------------------------------------------------ USB PD (BMC)
+PD_5B4B = {0x1E: 0, 0x09: 1, 0x14: 2, 0x15: 3, 0x0A: 4, 0x0B: 5, 0x0E: 6, 0x0F: 7,
+           0x12: 8, 0x13: 9, 0x16: 10, 0x17: 11, 0x1A: 12, 0x1B: 13, 0x1C: 14, 0x1D: 15}
+PD_K = {0x18: "S1", 0x11: "S2", 0x0D: "EOP", 0x07: "R1", 0x19: "R2", 0x06: "S3"}
+
+
+def pd_decode(edges, ui):
+    """BMC: every bit starts with a transition; a 1 has another in its middle.
+    Returns (preamble bits, [symbols...]) where data symbols are nibbles and
+    K-codes are their names."""
+    w = Wave(edges)
+    ts = w.t[1:]
+    bits = []
+    i = 0
+    while i + 1 < len(ts):
+        d = ts[i + 1] - ts[i]
+        if abs(d - ui) <= ui // 4:
+            bits.append(0)
+            i += 1
+        elif abs(d - ui // 2) <= ui // 4 and i + 2 < len(ts) and abs(ts[i + 2] - ts[i + 1] - ui // 2) <= ui // 4:
+            bits.append(1)
+            i += 2
+        else:
+            break
+    # preamble: alternating from 0, 64 bits
+    pre = bits[:64]
+    syms, k = [], 64
+    while k + 5 <= len(bits):
+        v = sum(bits[k + j] << j for j in range(5))
+        syms.append(PD_K.get(v, PD_5B4B.get(v, ("?", v))))
+        k += 5
+        if syms[-1] == "EOP":
+            break
+    return pre, syms

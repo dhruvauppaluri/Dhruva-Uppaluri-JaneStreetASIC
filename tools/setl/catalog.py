@@ -49,7 +49,7 @@ FAMILY = {
     "usb_dev": "USB full speed", "usb_ctl": "USB full speed",
     "smbus_ctrl": "SMBus / PMBus", "irda_tx": "IrDA SIR",
     "rc5_tx": "RC-5 infrared", "rc5_rx": "RC-5 infrared",
-    "nmea_tx": "NMEA 0183", "ppm_tx": "RC PPM", "step_dir": "Stepper STEP/DIR",
+    "nmea_tx": "NMEA 0183", "pd_tx": "USB Power Delivery", "ppm_tx": "RC PPM", "step_dir": "Stepper STEP/DIR",
 }
 HOSTLESS = {
     "dmx_tx": "universe from the tape, forever", "dmx_rx": "universe into the tape",

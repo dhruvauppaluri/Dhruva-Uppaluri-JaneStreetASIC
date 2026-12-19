@@ -102,9 +102,10 @@ the X.25 FCS, Manchester).
 | `nmea` | a GPGGA sentence: '$', the body, '*', the XOR checksum in hex and CR LF, all framed on chip |
 | `rc_ppm` | four channels from the tape, repeated with the sync gap; channel times decoded back |
 | `stepper` | three moves in both directions: pulses counted with the DIR level at each |
+| `usb_pd` | a USB PD Request message on the CC line: preamble, SOP K-codes, 4b5b symbols, EOP and BMC timing decoded independently; the CRC-32 checked |
 | `usb_device` | **enumeration with no CPU**: a USB full-speed host model (NRZI, stuffing, CRC5/CRC16, turnaround timeout) does GET_DESCRIPTOR device (64) at address 0, SET_ADDRESS 23, device, configuration (9 then 18), string 0 and the product string, a device qualifier that must STALL, SET_CONFIGURATION; an IN before any request is NAKed; address 0 is dead afterwards; every response starts 2 to 6.5 bit times after the host's end of packet |
 
-The same 33 tests also run on the IHP SRAM macro models (`make SETL_MEM=ihp
+The same tests also run on the IHP SRAM macro models (`make SETL_MEM=ihp
 COCOTB_TEST_MODULES=test_protocols`, in CI): the records and the tape then live
 in the macros' behavioural models, which power up with random contents. That
 run caught two tests that let a program prefetch a tape byte they had never
