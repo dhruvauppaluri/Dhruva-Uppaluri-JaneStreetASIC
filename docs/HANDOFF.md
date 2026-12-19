@@ -105,7 +105,7 @@ runs/wokwi --from Magic.StreamOut src/config_merged.json`.
 On any step's database (paths under `runs/wokwi/`):
 
     # first-pass congestion map in ~2 minutes (ITERS=50 for a full global route)
-    docker run --rm -e ODB=<step>/tt_um_dhruvauppaluri_setl.odb -e ADJ=0.15 -e ITERS=0 \
+    docker run --rm -e ODB=<step>/tt_um_dhruvauppaluri_splice.odb -e ADJ=0.15 -e ITERS=0 \
       -e RPT=/tmp/cong.rpt -v /tmp:/tmp -v $PWD:$PWD ghcr.io/librelane/librelane:3.1.0rc1 \
       openroad -exit -no_init physical/analysis/grtmap.tcl
     python3 physical/analysis/congmap.py /tmp/cong.rpt

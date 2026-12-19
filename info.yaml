@@ -1,6 +1,6 @@
 # Tiny Tapeout project information
 project:
-  title:        "SETL 2 protocol emulator"      # Project title
+  title:        "Splice protocol emulator"      # Project title
   author:       "Dhruva Uppaluri"      # Your name
   discord:      ""      # Your discord username, for communication and automatically assigning you a Tapeout role (optional)
   description:  "Protocol emulator: 8 lanes run state graphs from SRAM; clock-rate bit engines, a tape, lane links"
@@ -11,7 +11,7 @@ project:
   tiles: "8x4"          # Valid values: 1x1, 1x2, 2x2, 3x2, 4x2, 6x2, 8x2, 3x4, 4x4, 5x4, 6x4 or 8x4
 
   # Your top module name must start with "tt_um_". Make it unique by including your github username:
-  top_module:  "tt_um_dhruvauppaluri_setl"
+  top_module:  "tt_um_dhruvauppaluri_splice"
 
   # List your project's source files here.
   # Source files must be in ./src and you must list each source file separately, one per line.

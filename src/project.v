@@ -1,9 +1,9 @@
 /*
- * SETL 2 -- Sparse Event-Transition Lanes
+ * Splice -- a CPU-less protocol emulator (the SETL state-graph engine, second generation)
  * A post-fabrication reprogrammable protocol emulator for Tiny Tapeout / IHP SG13CMOS5L.
  *
  * Eight lanes run state graphs from one record memory on a deterministic
- * barrel and share a 2 KB tape.  Lanes 0-3 each have a bit engine (a
+ * barrel and share a 2 KB tape.  Lanes 0-1 each have a bit engine (a
  * programmable SERDES at the clock rate); every lane has a link (its TX FIFO
  * can be fed by any lane's RX FIFO, so lanes bridge protocols on chip).
  *
@@ -16,7 +16,7 @@
  */
 `default_nettype none
 
-module tt_um_dhruvauppaluri_setl (
+module tt_um_dhruvauppaluri_splice (
     input  wire [7:0] ui_in,
     output wire [7:0] uo_out,
     input  wire [7:0] uio_in,

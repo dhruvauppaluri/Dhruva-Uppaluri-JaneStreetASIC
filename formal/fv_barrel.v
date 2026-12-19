@@ -10,7 +10,7 @@ module fv_barrel (
     reg init = 1'b1;
     always @(posedge clk) init <= 1'b0;
     wire [7:0] uo_out, uio_out, uio_oe;
-    tt_um_dhruvauppaluri_setl dut (
+    tt_um_dhruvauppaluri_splice dut (
         .ui_in(ui_in), .uo_out(uo_out), .uio_in(uio_in), .uio_out(uio_out),
         .uio_oe(uio_oe), .ena(1'b1), .clk(clk), .rst_n(~init)
     );
