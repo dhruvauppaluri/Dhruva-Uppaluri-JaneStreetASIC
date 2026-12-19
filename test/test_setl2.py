@@ -157,9 +157,10 @@ async def test_usb_full_speed(dut):
 
 @cocotb.test()
 async def test_usb_fs_rx_clock_recovery(dut):
-    """The full-speed receiver against a testbench transmitter whose bit period
-    wanders by +-1 clock (the DPLL resyncs on every edge), with a corrupted
-    packet that must be flagged."""
+    """The full-speed receiver against a testbench transmitter with a clock error
+    of up to +-3 % (USB allows 0.25 %) and +-1 clock of jitter on every edge
+    (the DPLL resyncs on every edge), with a corrupted packet that must be
+    flagged."""
     h, host = await setup(dut)
     rx, rxs, _ = src("usb_fs_rx.setl", 32)
     await host.load_image(rx)
@@ -191,13 +192,19 @@ async def test_usb_fs_rx_clock_recovery(dut):
             if ones == 6:
                 seq.append(0)
                 ones = 0
+        # bit k starts at k * period plus a jitter of -1, 0 or +1 clock: the
+        # error does not accumulate (a real transmitter's clock is off by a fixed
+        # amount, and its edges jitter around that); +-3 % over the seven bits
+        # a stuffed run can go without an edge is under 2 clocks of drift
+        period = 8 * (1 + rng.choice((-0.03, 0.0, 0.03)))
+        edges = [0] + [round(k * period) + rng.choice((-1, 0, 0, 1)) for k in range(1, len(seq) + 1)]
         line = 1
-        for b in seq:                                     # NRZI: a 0 is a transition
+        for k, b in enumerate(seq):                       # NRZI: a 0 is a transition
             if b == 0:
                 line ^= 1
             h.set_ui(0, line)
             h.set_ui(1, 1 - line)
-            await ClockCycles(dut.clk, 8 + rng.choice((-1, 0, 0, 1)))
+            await ClockCycles(dut.clk, edges[k + 1] - edges[k])
         h.set_ui(0, 0)
         h.set_ui(1, 0)
         await ClockCycles(dut.clk, 16)                    # SE0, SE0
