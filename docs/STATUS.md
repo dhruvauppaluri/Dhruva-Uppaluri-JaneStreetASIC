@@ -10,8 +10,8 @@
 | Directed tests | 31/31 (`test_setl2.py` 8 new + SETL 1's 23), lockstep model on every clock including every engine register |
 | Random co-sim | 32 seeds, about 4.2M clocks, 0 mismatches, all eight lanes, engines, tape and links |
 | Formal | UART/SPI/I2C program proofs pass on the new lane RTL; unbounded barrel proof passes (records and tape); its 8-lane reachability witness is still open (stopped at depth 92) |
-| Synthesis | `NFULL = 2`, area synthesis in the Tiny Tapeout flow: 34.4k cells, 528k µm²; placement utilization 61.6 %; +10.3 ns setup slack mid-flow (typical, 48 MHz) |
-| Physical | `src/config.json`: three 512x32 macros (records left column, tape right column), density 68 %. **Does not route**: Metal3 (the only horizontal layer) at 97.7 % demand, 86k violations after the first detailed-routing pass. Next steps: [HANDOFF.md](HANDOFF.md) |
+| Synthesis | `NFULL = 2`, hierarchy-first synthesis, configuration registers as clock-gated latches: 33.7k cells, 493k µm² before placement repair |
+| Physical | `src/config.json`: 512x64 record SRAM bottom left, 512x32 tape top right. **Routes**: zero detailed-routing violations, zero KLayout (CMOS5L deck) and zero-area DRC errors, LVS clean, no antenna violations; setup +0.13 ns (slow corner), hold +0.035 ns (fast corner) at 48 MHz; 38.6k cells, 65 % utilization. What changed: [HANDOFF.md](HANDOFF.md) |
 
 
 ## Done

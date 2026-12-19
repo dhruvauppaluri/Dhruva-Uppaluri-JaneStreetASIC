@@ -155,14 +155,15 @@ test failed.
 
 ## 5. What is not done (honest list)
 
-* **SETL 2 does not route yet.** With `NFULL = 2` it places at 61.6 %
-  utilization, but Metal3 (the only horizontal signal layer on CMOS5L) is at
-  97.7 % demand and the first detailed-routing pass ends with 86k violations.
-  The logic has to shrink or its wiring has to become local; the analysis and
-  the options are in [HANDOFF.md](HANDOFF.md).
-* **Gate-level simulation** of SETL 2 needs that GDS run.
-* The timing figures are Yosys/ABC estimates without wires; SETL 1's estimate
-  (16.7 ns) closed at 20.8 ns with +1.02 ns of slack after place and route.
+* **Physical design**: SETL 2 now routes (zero DRC, LVS clean, timing met at
+  all corners in the local flow; [HANDOFF.md](HANDOFF.md)). The GitHub GDS job
+  and the Tiny Tapeout precheck on it are the remaining confirmation.
+* **Gate-level simulation**: the 31 directed tests pass on the synthesized
+  netlist (real latch and clock-gate cell models, IHP SRAM models); the CI
+  `gl_test` job runs them on the routed netlist.
+* Timing after place and route (extracted parasitics, three corners) closes at
+  20.8 ns with +0.13 ns of setup slack at the slow corner (1.08 V, 125 °C) and
+  +2.6 ns at the typical corner; hold +0.035 ns at the fast corner.
 * USB: packets only; enumeration needs a device program that answers SETUP
   packets from tape descriptors (the pieces exist: TX from tape, RX to FIFO).
 * 10BASE-T: TX and RX of frames; link pulses (NLP) are a few more records, not yet written.

@@ -5,10 +5,12 @@
 > (12 Mb/s) TX and RX** from 15 + 11 records, **10BASE-T TX and RX** with the
 > CRC-32 FCS on chip, an I²C device the chip **learns and then becomes with no
 > host in the loop**, hostless protocol bridges, and **protocol identification**
-> by running competing receivers on one wire. 34k cells, 62 % placement utilization of the core
-> area beside the three SRAMs (SETL 1: 16k cells). Design, gap analysis and the honest list of what is still
-> unverified: [docs/SETL2.md](docs/SETL2.md). **Physical status: does not route yet**, see
-> [docs/HANDOFF.md](docs/HANDOFF.md). The text below describes SETL 1,
+> by running competing receivers on one wire. **It routes in the 8x4 tile**: the full
+> Tiny Tapeout flow completes with zero DRC errors (detailed router and the PDK's KLayout
+> deck), LVS clean and timing met at all three corners at 48 MHz; 38.6k cells at 65 %
+> utilization beside two SRAMs (SETL 1: 16k cells). How, and what did not work:
+> [docs/HANDOFF.md](docs/HANDOFF.md). Design, gap analysis and the honest list of what is
+> still unverified: [docs/SETL2.md](docs/SETL2.md). The text below describes SETL 1,
 > which SETL 2 keeps register for register on lanes 0-3 (lanes 2-3 are now light
 > lanes: 4-deep FIFOs and a 16-bit CRC).
 
