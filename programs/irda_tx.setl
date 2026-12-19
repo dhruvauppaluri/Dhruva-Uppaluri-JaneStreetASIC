@@ -1,0 +1,17 @@
+; IrDA SIR transmitter (to an IR transceiver's TXD, active high): UART framing
+; (8N1, LSB first) where every 0 bit is a pulse of TB + 1 ticks (3/16 of a
+; bit: 1.63 us at 115.2 kbit/s) at the start of its cell and 1 bits send
+; nothing.  The bit decision costs a tick, so TA = bit - 2 and the constant
+; REST = bit - pulse - 2 ticks.  Receive with uart_rx.setl on the
+; transceiver's RXD (active low): TB = bit + 3/32 bit - 2 samples each pulse.
+; slot 0 = TXD.
+.const REST 165
+.lane irda_tx
+x_idle:  set 0=0 wait txready                            goto x_st
+x_st:    pop set 0=1 cnt=8 timer=TB wait timer           ; start bit: a pulse
+x_stl:   set 0=0 timer=REST wait timer
+x_b:                                                     if bit goto x_1 else x_0
+x_1:     set 0=0 shift dec timer=TA wait timer           if cnt0 goto x_sp else x_b
+x_0:     set 0=1 shift dec timer=TB wait timer
+x_0l:    set 0=0 timer=REST wait timer                   if cnt0 goto x_sp else x_b
+x_sp:    set 0=0 timer=TA wait timer                     if txready goto x_st else x_idle

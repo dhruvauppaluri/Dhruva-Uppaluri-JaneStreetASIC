@@ -1,0 +1,76 @@
+; SMBus / PMBus controller with Packet Error Checking on chip: the I2C
+; controller of i2c_ctrl.setl plus the PEC (CRC-8, poly x^8 + x^2 + x + 1)
+; over every byte on the wire, kept by the CRC unit fed by the SDA line
+; (CTRL = CRC | CRC_IN | CRC_LEFT, POLY = 0x0700, INIT = 0, RESIDUE = 0,
+; MSB-first lane: the CRC-8 sits in CRC[15:8]).
+;   write (Send Byte, Write Byte/Word, Block Write): push [addr<<1, cmd, data...];
+;          when the FIFO runs dry the PEC byte is appended, then STOP.
+;   read (Receive Byte, ...): push [addr<<1 | 1, t, t, ...], one token per data
+;          byte; one more byte (the device's PEC) is read and NACKed; a wrong
+;          PEC raises the host event (a NACK too).  No repeated START.
+; slots: 0 = SCL (od), 1 = SDA (od).  TA = half SCL period - 1, TB = quarter - 1.
+; MATCH = 0x01, MASK = 0x01 (the R/W bit).  The lane flag marks "the next ACK
+; belongs to the address byte" (written for lane 0: flag0).
+.pin scl uio0
+.pin sda uio1
+.in sda
+.pin myflag flag0
+.lane smbus_ctrl
+i_idle:  set 0=1 1=1 crc clr wait txready                goto i_start
+i_start: set 1=0 timer=TA wait timer                     goto i_addr
+i_addr:  set 0=0 pop cnt=8 flag set timer=TB wait timer  goto wb1
+wb0:     set 0=0 timer=TB wait timer                     goto wb1
+wb1:     out 1 timer=TB wait timer                       goto wb2
+wb2:     set 0=1 in scl wait pin                         goto wb3
+wb3:     shift dec timer=TA wait timer                   if cnt0 goto ack0 else wb0
+ack0:    set 0=0 timer=TB wait timer                     goto ack1
+ack1:    set 1=1 timer=TB wait timer                     goto ack2
+ack2:    set 0=1 in scl wait pin                         goto ack3
+ack3:    timer=TA wait timer                             if pin goto nack else acked
+nack:    event                                           goto flush
+flush:                                                   if txready goto flushp else stop
+flushp:  pop                                             goto flush
+acked:   in myflag                                       if pin goto afirst else wnext
+afirst:  flag clr                                        if match goto rd0 else wnext
+wnext:                                                   if txready goto wload else pec
+wload:   pop cnt=8                                       goto wb0
+; ---- the PEC byte, then STOP ----
+pec:     cnt=8
+pec2:    crc hi                                          ; SR <- the CRC-8 of the bytes so far
+pb0:     set 0=0 timer=TB wait timer                     goto pb1
+pb1:     out 1 timer=TB wait timer                       goto pb2
+pb2:     set 0=1 in scl wait pin                         goto pb3
+pb3:     shift dec timer=TA wait timer                   if cnt0 goto pa0 else pb0
+pa0:     set 0=0 timer=TB wait timer                     goto pa1
+pa1:     set 1=1 timer=TB wait timer                     goto pa2
+pa2:     set 0=1 in scl wait pin                         goto pa3
+pa3:     timer=TA wait timer                             if pin goto pnak else stop
+pnak:    event                                           goto stop
+; ---- read data bytes, one per token ----
+rd0:     pop cnt=8                                       goto rb0
+rb0:     set 0=0 timer=TB wait timer                     goto rb1
+rb1:     set 1=1 timer=TB wait timer                     goto rb2
+rb2:     set 0=1 in scl wait pin                         goto rb3
+rb3:     shift dec timer=TA wait timer                   if cnt0 goto rdone else rb0
+rdone:   push                                            goto rk0
+rk0:     set 0=0 timer=TB wait timer                     goto rack
+rack:    set 1=0 timer=TB wait timer                     goto rk2
+rk2:     set 0=1 in scl wait pin                         goto rk3
+rk3:     timer=TA wait timer                             if txready goto rd0 else rp0
+; ---- the device's PEC: read, NACK, check ----
+rp0:     cnt=8
+rp1:     set 0=0 timer=TB wait timer                     goto rp2
+rp2:     set 1=1 timer=TB wait timer                     goto rp3
+rp3:     set 0=1 in scl wait pin                         goto rp4
+rp4:     shift dec timer=TA wait timer                   if cnt0 goto rn0 else rp1
+rn0:     set 0=0 timer=TB wait timer                     goto rn1
+rn1:     set 1=1 timer=TB wait timer                     goto rn2
+rn2:     set 0=1 in scl wait pin                         goto rn3
+rn3:     timer=TA wait timer                             if crcok goto stop else rbad
+rbad:    event                                           goto stop
+; ---- STOP ----
+stop:    set 0=0 timer=TB wait timer                     goto st1
+st1:     set 1=0 timer=TB wait timer                     goto st2
+st2:     set 0=1 in scl wait pin                         goto st3
+st3:     timer=TA wait timer                             goto st4
+st4:     set 1=1 timer=TA wait timer                     goto i_idle

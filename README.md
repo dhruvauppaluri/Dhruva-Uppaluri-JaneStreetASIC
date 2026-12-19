@@ -15,10 +15,10 @@ a program, not changing the silicon.
 
 ## What it does
 
-- **69 programs in 33 protocol families**, catalogued in
+- **73 programs in 37 protocol families**, catalogued in
   [docs/PROTOCOLS.md](docs/PROTOCOLS.md): UART (8N1, parity, auto-baud), Modbus RTU,
-  DMX512, LIN, SPI, I²C, 1-Wire, USB low and full speed, 10BASE-T (with link pulses),
-  CAN, JTAG, SWD, PS/2, WS2812, Manchester, NEC infrared, DCC, Wiegand, ARINC 429,
+  MIDI, IrDA SIR, DMX512, LIN, SPI, I²C, SMBus/PMBus with PEC on chip, 1-Wire, USB low and full speed, 10BASE-T (with link pulses),
+  CAN, JTAG, SWD, PS/2, WS2812, Manchester, NEC and RC-5 infrared, DCC, Wiegand, ARINC 429,
   MIL-STD-1553, HDMI-CEC, MDIO, I²S, SENT, DHT22, HDLC/AX.25, RC servo, quadrature,
   HX711, SSI and DALI.
 - **It enumerates as a USB device with no CPU.** Two lanes run USB full speed's
@@ -35,13 +35,13 @@ a program, not changing the silicon.
   DMX512 universe refreshed forever, an I²S sample loop, HDLC and 10BASE-T frames. It
   can also learn an I²C device by listening and then become it.
 - **Counters without counters.** The per-lane CRC unit doubles as a 1-bit parity LFSR
-  (parity UART, ARINC 429, PS/2, MIL-STD-1553), a running XOR (DCC's error byte), an
+  (parity UART, ARINC 429, PS/2, MIL-STD-1553), an SMBus PEC, a running XOR (DCC's error byte), an
   8-step ring that marks byte boundaries, and a free-running LFSR whose residue ends a
   DMX512 frame or an I²S loop after any length, so the lane's one counter stays free.
 - **Verified the same way every time.** Each protocol test drives the chip only through
   its host port and pins, checks the pins with an independent decoder or device model,
   and runs on the RTL with the golden model compared on every clock (every lane and
-  engine register): 31 directed tests, 25 protocol-library tests, constrained-random
+  engine register): 31 directed tests, 29 protocol-library tests, constrained-random
   co-simulation (16 seeds, about 2 million clocks, zero mismatches), and formal proofs
   that the barrel never stalls a lane.
 - **It fits.** The full Tiny Tapeout flow completes in the 8×4 tile: zero DRC errors

@@ -1040,3 +1040,148 @@ class UsbHost:
 def get_descriptor(dtype, index, length):
     return [0x80, 0x06, index, dtype, 0x00 if dtype != 3 else 0x09, 0x00 if dtype != 3 else 0x04,
             length & 0xFF, length >> 8]
+
+
+# ------------------------------------------------------------------ SMBus
+def crc8_smbus(data):
+    c = 0
+    for d in data:
+        c ^= d
+        for _ in range(8):
+            c = ((c << 1) ^ 0x07) & 0xFF if c & 0x80 else (c << 1) & 0xFF
+    return c
+
+
+def smbus_device(b, scl, sda, addr, rdata, log, bad_pec=False, who="smb"):
+    """An SMBus target on uio[scl]/uio[sda]: ACKs its address; a write's bytes
+    (the last one is the controller's PEC) go to `log` as ('w', bytes); a read
+    returns `rdata` then the PEC over [address byte] + rdata (corrupted if
+    bad_pec), logged as ('r', master ACK bits)."""
+    P = b.pins
+    S, D = f"uio{scl}", f"uio{sda}"
+    hi = lambda n: (lambda: P.line(n) == 1)
+    lo = lambda n: (lambda: P.line(n) == 0)
+
+    def rx_byte():
+        v = 0
+        for _ in range(8):
+            yield hi(S)
+            v = (v << 1) | P.line(D)
+            yield lo(S)
+        return v
+
+    def ack():
+        P.drive(sda, 0, who)
+        yield hi(S)
+        yield lo(S)
+        P.drive(sda, 1, who)
+
+    while True:
+        yield lambda: P.line(S) == 1 and P.line(D) == 1
+        yield lambda: P.line(S) == 0 or P.line(D) == 0
+        if P.line(S) == 0:
+            continue                                   # not a START
+        yield lo(S)
+        a = yield from rx_byte()
+        if a >> 1 != addr:
+            continue
+        yield from ack()
+        if not a & 1:
+            got = [a]
+            while True:
+                # the next byte, or a STOP (SDA rises while SCL is high)
+                yield hi(S)
+                first = P.line(D)
+                while P.line(S) == 1:
+                    if P.line(D) != first:
+                        break
+                    yield 1
+                if P.line(S) == 1:                     # STOP
+                    log.append(("w", got))
+                    break
+                v = first
+                for _ in range(7):
+                    yield hi(S)
+                    v = (v << 1) | P.line(D)
+                    yield lo(S)
+                got.append(v)
+                yield from ack()
+        else:
+            out = list(rdata)
+            pec = crc8_smbus([a] + out) ^ (0x5A if bad_pec else 0)
+            acks = []
+            for v in out + [pec]:
+                for i in range(7, -1, -1):
+                    P.drive(sda, (v >> i) & 1, who)
+                    yield hi(S)
+                    yield lo(S)
+                P.drive(sda, 1, who)
+                yield hi(S)
+                acks.append(P.line(D))
+                yield lo(S)
+                if acks[-1]:
+                    break
+            log.append(("r", acks))
+
+
+# ------------------------------------------------------------------ IrDA SIR
+def irda_decode(edges, bit, active=1):
+    """IrDA SIR frames from pulse positions: a pulse in a bit cell is a 0.
+    Returns [(value, pulse_widths)]."""
+    w = Wave(edges)
+    pulses = w.pulses(active)
+    out = []
+    i = 0
+    while i < len(pulses):
+        s0 = pulses[i][0]                          # the start bit's pulse
+        cells = [0] * 10
+        widths = [pulses[i][1]]
+        j = i + 1
+        while j < len(pulses) and pulses[j][0] < s0 + 9.5 * bit:
+            k = round((pulses[j][0] - s0) / bit)
+            cells[k] = 1
+            widths.append(pulses[j][1])
+            j += 1
+        v = sum((0 if cells[1 + b] else 1) << b for b in range(8))
+        out.append((v, widths))
+        i = j
+    return out
+
+
+def irda_send(set_line, bit, pulse, data):
+    """BFM: IrDA SIR frames on an active-low RXD line."""
+    for v in data:
+        bits = [0] + [(v >> i) & 1 for i in range(8)] + [1]
+        for x in bits:
+            if x == 0:
+                set_line(0)
+                yield pulse
+                set_line(1)
+                yield bit - pulse
+            else:
+                yield bit
+        yield bit
+
+
+# ------------------------------------------------------------------ RC-5
+def rc5_decode(edges, half, active=1):
+    """RC-5 frames from an envelope: 14 bits each, Manchester (1 = space then
+    burst).  Returns the 14-bit values."""
+    w = Wave(edges)
+    bursts = w.pulses(active)
+    out = []
+    i = 0
+    while i < len(bursts):
+        s0 = bursts[i][0]                          # S1's middle (burst start)
+        start = s0 - half                          # the frame's first cell
+        v = 0
+        for k in range(14):
+            first = w.at(start + k * 2 * half + half // 2)
+            second = w.at(start + k * 2 * half + 3 * half // 2)
+            assert first != second, f"RC-5 cell {k} has no middle transition"
+            v = (v << 1) | (1 if second == active else 0)
+        out.append(v)
+        end = start + 28 * half
+        while i < len(bursts) and bursts[i][0] < end:
+            i += 1
+    return out

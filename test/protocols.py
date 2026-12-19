@@ -983,3 +983,127 @@ def usb_device(b):
     assert res["nak"] == [pd.PID_NAK], res["nak"]
     ta = H.turnaround
     assert all(2 <= t <= 6.5 for t in ta), f"device response times (bits): {ta}"
+
+
+# ------------------------------------------------------------------ SMBus with PEC
+@protocol
+def smbus_pec(b):
+    """SMBus/PMBus with Packet Error Checking on chip (lane 0): a Write Word
+    gets its PEC appended (checked by a testbench device), a Receive Byte's
+    PEC from the device is checked on chip, and a corrupted PEC raises the
+    host event."""
+    img, s = src("smbus_ctrl.setl", 0)
+    yield b.host.load_image(img)
+    yield b.host.config_lane(0, start=s["smbus_ctrl"], ta=7, tb=3, msb=True,
+                             outmap=[("uio0", "od"), ("uio1", "od")], match=0x01, mask=0x01,
+                             ctrl=isa.CTRL_CRC | isa.CTRL_CRC_IN | isa.CTRL_CRC_LEFT)
+    yield b.host.config_crc(0, poly=0x0700, init=0, residue=0)
+    A = 0x16                                            # a smart battery
+    log = []
+    dev = b.spawn(pd.smbus_device(b, 0, 1, A, [0x34, 0x12], log), "smbdev")
+    yield b.host.run(1)
+    yield b.host.push(0, [A << 1, 0x21, 0xCD, 0xAB])   # Write Word 0x21 = 0xABCD
+    yield b.until(lambda: log, 20000, "the write")
+    w = log[-1][1]
+    assert w[:4] == [A << 1, 0x21, 0xCD, 0xAB] and w[4] == pd.crc8_smbus(w[:4]), [hex(x) for x in w]
+    yield b.host.push(0, [(A << 1) | 1, 0, 0])            # Receive two bytes and the PEC
+    yield b.until(lambda: len(log) >= 2, 20000, "the read")
+    yield b.wait(200)
+    st = yield b.host.status(0)
+    assert st["rx"] == 2 and st["event"] == 0, st
+    assert list((yield b.host.pop(0, 2))) == [0x34, 0x12]
+    assert log[-1] == ("r", [0, 0, 1]), log[-1]          # ACK, ACK, NACK on the PEC
+    dev.done = True
+    b.pins.release("smbdev")
+    b.spawn(pd.smbus_device(b, 0, 1, A, [0x99], log, bad_pec=True, who="smb2"), "smbdev2")
+    yield b.host.push(0, [(A << 1) | 1, 0])
+    yield b.until(lambda: len(log) >= 3, 20000, "the bad read")
+    yield b.wait(200)
+    st = yield b.host.status(0)
+    assert st["event"] == 1, st
+
+
+# ------------------------------------------------------------------ IrDA, MIDI
+@protocol
+def irda(b):
+    """IrDA SIR: the transmitter (lane 0) makes a 3/16-bit pulse for every 0
+    bit; the receiver is uart_rx.setl sampling each pulse (lane 1) from a
+    testbench transceiver."""
+    tx, txs = src("irda_tx.setl", 0, **{".const REST 165": ".const REST 37"})
+    rx, rxs = src("uart_rx.setl", 16)
+    yield b.host.load_image({**tx, **rx})
+    bit, pulse = 48, 9                                  # ticks
+    yield b.host.config_lane(0, start=txs["irda_tx"], ta=bit - 2, tb=pulse - 1, outmap=["uo0"],
+                             outinit=0)
+    yield b.host.config_lane(1, start=rxs["uart_rx"], ta=bit - 1, tb=bit + 3 * bit // 32 - 2)
+    b.pins.set_ui(0, 1)
+    t0 = b.cycle
+    yield b.host.run(0b11)
+    data = [0x00, 0xFF, 0xC0, 0x55]
+    yield b.host.push(0, data)
+    yield b.wait(len(data) * 11 * bit * 2 + 400)
+    got = pd.irda_decode(b.la.edges("uo0", t0), 2 * bit)
+    assert [g[0] for g in got] == data, got
+    assert all(abs(wd - 2 * pulse) <= 1 for g in got for wd in g[1]), got
+    sent = [0x3A, 0x00, 0xFF]
+    h = b.spawn(pd.irda_send(lambda v: b.pins.set_ui(0, v), 2 * bit, 2 * pulse, sent))
+    yield b.until(b.done(h), 40 * bit * 2)
+    yield b.wait(bit * 2)
+    st = yield b.host.status(1)
+    assert st["rx"] == 3 and st["event"] == 0, st
+    assert list((yield b.host.pop(1, 3))) == sent
+
+
+@protocol
+def midi(b):
+    """MIDI is 31250 bit/s 8N1: uart_tx.setl and uart_rx.setl at 768 ticks a
+    bit (48 MHz, 2-lane barrel) send and receive a Note On with running status,
+    checked by an independent decoder."""
+    tx, txs = src("uart_tx.setl", 0)
+    rx, rxs = src("uart_rx.setl", 16, **{".pin rx ui0": ".pin rx uo0"})
+    yield b.host.load_image({**tx, **rx})
+    bit = 768
+    yield b.host.config_lane(0, start=txs["uart_tx"], ta=bit - 1, outmap=["uo0"])
+    yield b.host.config_lane(1, start=rxs["uart_rx"], ta=bit - 1, tb=round(1.5 * bit) - 2)
+    t0 = b.cycle
+    yield b.host.run(0b11)
+    msg = [0x90, 0x3C, 0x64, 0x40, 0x64]               # Note On C4, then E4 (running status)
+    yield b.host.push(0, msg[:4])
+    yield b.wait(3 * 10 * bit * 2)
+    yield b.host.push(0, msg[4:])
+    yield b.wait(3 * 10 * bit * 2)
+    got = pd.uart_decode(b.la.edges("uo0", t0), 2 * bit)
+    assert [g[1] for g in got] == msg and all(g[3] for g in got), got
+    st = yield b.host.status(1)
+    assert list((yield b.host.pop(1, st["rx"]))) == msg
+
+
+# ------------------------------------------------------------------ RC-5
+@protocol
+def ir_rc5(b):
+    """RC-5 infrared: frames from lane 0 (14 Manchester bits), received by
+    lane 1 through the pin readback (mapped inverted, as a demodulator's
+    output), and decoded independently."""
+    tx, txs = src("rc5_tx.setl", 0)
+    rx, rxs = src("rc5_rx.setl", 32, **{".pin ir ui0": ".pin ir uo0"})
+    yield b.host.load_image({**tx, **rx})
+    half = 16
+    yield b.host.config_lane(0, start=txs["rc5_tx"], ta=half - 1, tb=20 * half, msb=True,
+                             outmap=[("uo0", "pp", True)], outinit=0)
+    yield b.host.config_lane(1, start=rxs["rc5_rx"], ta=round(1.5 * half) - 1, tb=half - 1, msb=True)
+    t0 = b.cycle
+    yield b.host.run(0b11)
+    frames = [(1, 1, 0, 0x05, 0x35), (1, 1, 1, 0x1F, 0x00)]   # S1 S2 T addr cmd
+    out = []
+    for s1, s2, tg, a, c in frames:
+        v = (s1 << 13) | (s2 << 12) | (tg << 11) | (a << 6) | c
+        yield b.host.push(0, [v >> 6, (v & 0x3F) << 2])
+        yield b.wait((28 + 22) * half * 2)
+        st = yield b.host.status(1)
+        assert st["event"] == 1 and st["rx"] == 2, st
+        r = list((yield b.host.pop(1, 2)))
+        yield b.host.clear_event(1)
+        out.append(((r[0] << 5) | ((r[1] >> 1) & 0x1F), v & 0x1FFF))
+    assert all(a == w for a, w in out), out
+    dec = pd.rc5_decode(b.la.edges("uo0", t0), 2 * half, active=0)
+    assert dec == [((s1 << 13) | (s2 << 12) | (tg << 11) | (a << 6) | c) for s1, s2, tg, a, c in frames], dec

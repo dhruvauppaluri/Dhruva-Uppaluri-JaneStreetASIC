@@ -1,0 +1,17 @@
+; RC-5 infrared receiver, from a demodulator (TSOP: active low, a burst reads
+; 0).  The first falling edge is the middle of S1; every later bit is sampled
+; in the middle of its first half (TA + 1 = 1.5 half bits after the previous
+; middle edge: the first half's level is the bit), and the receiver
+; resynchronises on every middle edge.  Bits S2..C0 are shifted in MSB first;
+; the first 8 go to RX, and when no middle edge comes within TB + 1 ticks (a
+; half bit) the rest goes to RX as (SR >> 1) & 0x1F (the last sample is the
+; idle line) and the host event is raised.  MSB-first lane.
+.pin ir ui0
+.in ir
+.lane rc5_rx
+c_idle:  cnt=8 wait fall                                 goto c_s
+c_s:     timer=TA wait timer
+c_smp:   shift dec timer=TB wait edge_or_timer           if timer goto c_end else c_nx
+c_nx:                                                    if cnt0 goto c_push else c_s
+c_push:  push cnt=8                                      goto c_s
+c_end:   push event                                      goto c_idle

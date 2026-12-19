@@ -1,0 +1,22 @@
+; RC-5 infrared transmitter (Philips), envelope output: Manchester at
+; 889 us a half bit (TA + 1 ticks), 1 = space then burst, 0 = burst then space,
+; MSB first.  A frame is two TX FIFO bytes: S1 S2 T A4..A0 in the first, C5..C0
+; in the top 6 bits of the second (14 bits).  TB + 1 ticks of gap follow it.
+; slot 0 = envelope (high = carrier on; AND a carrier lane onto the LED pin as
+; nec_tx.setl explains).  MSB-first lane.
+.lane rc5_tx
+r_idle:  set 0=0 wait txready                            goto r_ld
+r_ld:    pop cnt=8                                       if bit goto A1a else A0a
+A1a:     set 0=0 shift dec timer=TA wait timer       if cnt0 goto A1e else A1b
+A1b:     set 0=1 timer=TA wait timer                 if bit goto A1a else A0a
+A0a:     set 0=1 shift dec timer=TA wait timer       if cnt0 goto A0e else A0b
+A0b:     set 0=0 timer=TA wait timer                 if bit goto A1a else A0a
+A1e:     set 0=1 pop cnt=6 timer=TA wait timer       if bit goto B1a else B0a
+A0e:     set 0=0 pop cnt=6 timer=TA wait timer       if bit goto B1a else B0a
+B1a:     set 0=0 shift dec timer=TA wait timer       if cnt0 goto B1e else B1b
+B1b:     set 0=1 timer=TA wait timer                 if bit goto B1a else B0a
+B0a:     set 0=1 shift dec timer=TA wait timer       if cnt0 goto B0e else B0b
+B0b:     set 0=0 timer=TA wait timer                 if bit goto B1a else B0a
+B1e:     set 0=1 timer=TA wait timer                 goto r_end
+B0e:     set 0=0 timer=TA wait timer                 goto r_end
+r_end:   set 0=0 timer=TB wait timer                     goto r_idle
