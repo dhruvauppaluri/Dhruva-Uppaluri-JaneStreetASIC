@@ -33,6 +33,9 @@ jobs:
           # the same directed tests on the 64-word fallback memory (what the stock-flow GDS contains)
           make SETL_MEM=small COCOTB_TEST_MODULES=test COCOTB_RESULTS_FILE=results_small.xml
           python -m cocotb_tools.check_results results_small.xml
+          # the protocol library on the IHP SRAM macro models (records and tape)
+          make SETL_MEM=ihp COCOTB_TEST_MODULES=test_protocols COCOTB_RESULTS_FILE=results_ihp.xml
+          python -m cocotb_tools.check_results results_ihp.xml
 
       - name: Protocol library on the golden model (fast; the RTL run above includes it in lockstep)
         run: |

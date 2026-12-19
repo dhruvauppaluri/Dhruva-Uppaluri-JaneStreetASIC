@@ -551,7 +551,9 @@ def spi_flash(b):
     yield b.host.config_lane(1, start=s["spi_flash"], msb=True, outmap=["uo0"],
                              ctrl=isa.CTRL_CRC | isa.CTRL_CRC_IN)
     yield b.host.config_crc(1, poly=0x0080, init=1, residue=1)
-    yield b.host.config_tape(1, pbase=2, lbase=1)
+    # PTR starts at 0x000: a JEDEC ID read prefetches from it after the ID, so
+    # point it into the image (the SRAM powers up random)
+    yield b.host.config_tape(1, pbase=2, lbase=1, ptr=0x200)
     P = b.pins
     P.set_ui(0, 1)
     yield b.host.run(0b10)
@@ -828,7 +830,9 @@ def ssi(b):
     yield b.host.load_image({**ct, **en})
     pos = 0x1ABCDEF                                       # 25 bits
     word = (pos << 7).to_bytes(4, "big")                  # MSB first, left-aligned
-    yield b.host.write_tape(0x100, word)
+    # the encoder prefetches the byte after the last one: the SRAM powers up
+    # random, so write it too
+    yield b.host.write_tape(0x100, word + bytes(4))
     yield b.host.config_lane(0, start=cts["ssi_ctrl"], ta=5, tb=60, msb=True, outmap=["uo0"])
     yield b.host.config_lane(1, start=ens["ssi_enc"], tb=30, msb=True, outmap=["uo1"],
                              ctrl=isa.CTRL_CRC | isa.CTRL_CRC_IN)

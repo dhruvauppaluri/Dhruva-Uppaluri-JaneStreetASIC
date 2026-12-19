@@ -104,6 +104,12 @@ the X.25 FCS, Manchester).
 | `stepper` | three moves in both directions: pulses counted with the DIR level at each |
 | `usb_device` | **enumeration with no CPU**: a USB full-speed host model (NRZI, stuffing, CRC5/CRC16, turnaround timeout) does GET_DESCRIPTOR device (64) at address 0, SET_ADDRESS 23, device, configuration (9 then 18), string 0 and the product string, a device qualifier that must STALL, SET_CONFIGURATION; an IN before any request is NAKed; address 0 is dead afterwards; every response starts 2 to 6.5 bit times after the host's end of packet |
 
+The same 33 tests also run on the IHP SRAM macro models (`make SETL_MEM=ihp
+COCOTB_TEST_MODULES=test_protocols`, in CI): the records and the tape then live
+in the macros' behavioural models, which power up with random contents. That
+run caught two tests that let a program prefetch a tape byte they had never
+written; the tests now write it.
+
 ## 3. Constrained-random co-simulation (`test/test_random.py`)
 
 Each seed generates random 64-bit records for all four lanes (24 states each, all

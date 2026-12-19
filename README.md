@@ -3,6 +3,8 @@
 Splice is my entry to the Jane Street protocol emulator ASIC competition: IHP 130 nm
 through Tiny Tapeout, in an 8×4 tile.
 
+![Splice block diagram](docs/img/splice.svg)
+
 The competition asks for a chip that speaks serial protocols, including ones it was not
 designed for. Most entries put small CPUs or PIO-style threads on the chip and spend
 instructions on every bit. Splice has no CPU. A protocol is a **state graph** in SRAM, one

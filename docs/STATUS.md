@@ -1,16 +1,18 @@
 # Status and plan (deadline 2027-01-18)
 
-## SETL 2 (branch `setl-x`)
+## Splice (SETL 2, branch `setl-x`)
 
 | area | state |
 |---|---|
 | Architecture | one 8-lane core (2/4/8-slot barrel); lanes 0-1 with clock-rate bit engines and CRC to 32 bits; a 2 KB tape; lane links; see [SETL2.md](SETL2.md) |
 | Executable spec | `tools/setl/model.py` extended (engines, tape, links, pages) |
-| Programs | + USB FS TX (15 records) / RX (11), 10BASE-T TX (23) / RX (11), I2C learner (59) and tape EEPROM target (58) |
+| Programs | 77 programs in 40 protocol families ([PROTOCOLS.md](PROTOCOLS.md)), including USB full-speed enumeration with no CPU (`usb_dev` 87 + `usb_ctl` 124 records), a CAN node with ACK, a 1-Wire device in the ROM search, a SPI flash and an MDIO PHY served from the tape |
+| Protocol tests | 33 in `test/protocols.py`, one source run on the golden model (pytest) and on the RTL with the model in lockstep; each against an independent decoder or device model |
 | Directed tests | 31/31 (`test_setl2.py` 8 new + SETL 1's 23), lockstep model on every clock including every engine register |
 | Random co-sim | 32 seeds, about 4.2M clocks, 0 mismatches, all eight lanes, engines, tape and links |
 | Formal | UART/SPI/I2C program proofs pass on the new lane RTL; unbounded barrel proof passes (records and tape); its 8-lane reachability witness is still open (stopped at depth 92) |
 | Synthesis | `NFULL = 2`, hierarchy-first synthesis, configuration registers as clock-gated latches: 33.7k cells, 493k µm² before placement repair |
+| Name | the submission is **Splice**: top module `tt_um_dhruvauppaluri_splice` (2026-12-19) |
 | Physical | `src/config.json`: 512x64 record SRAM bottom left, 512x32 tape top right. **Routes**: zero detailed-routing violations, zero KLayout (CMOS5L deck) and zero-area DRC errors, LVS clean, no antenna violations; setup +0.13 ns (slow corner), hold +0.035 ns (fast corner) at 48 MHz; 38.6k cells, 65 % utilization. What changed: [HANDOFF.md](HANDOFF.md) |
 
 
