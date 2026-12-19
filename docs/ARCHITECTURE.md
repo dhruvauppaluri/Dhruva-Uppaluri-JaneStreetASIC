@@ -16,7 +16,7 @@ the RTL is checked against it every cycle (see `VERIFICATION.md`).
                  ▼
    ┌──────────────────────────────┐     one access per clock
    │ record memory 512 x 64       │◄────────────────────────┐
-   │ (2 x IHP 512x32 SRAM macro)  │                         │
+   │ (one IHP 512x64 SRAM macro)  │                         │
    └──────────────┬───────────────┘                         │
                   │ registered read data                    │ fetch (on state change only)
    ┌──────────────▼──────────────────────────────────────────┴─────┐
@@ -213,9 +213,24 @@ Global registers:
 
 | define | memory | use |
 |--------|--------|-----|
-| `SETL_IHP_SRAM` | 2 × `RM_IHPSG13_1P_512x32_c2_bm_bist` (512 words) | target silicon |
+| `SETL_IHP_SRAM` | 1 × `RM_IHPSG13_1P_512x64_c2_bm_bist` (512 words; the tape is a `RM_IHPSG13_1P_512x32_c2_bm_bist`) | target silicon |
 | `SETL_SIM_FULLMEM` | 512-word behavioural array | RTL simulation / FPGA |
 | *(none)* | 64-word flip-flop array | stock Tiny Tapeout flow fallback |
+
+## Configuration registers (`src/setl_cfg.v`)
+
+The ~1,300 host-written configuration bits (lane control, start, divider,
+OMAP, OUTINIT, MATCH/MASK, CRC polynomial/init/residue, links, tape bases and
+the bit engines' settings) are `setl_cfg` registers. In the chip
+(`SETL_CFG_LATCH`) each is one integrated clock gate (`lgcp`) and a latch per
+bit instead of a flip-flop and a hold multiplexer per bit: the gate opens the
+latches for the high phase of the clock after the host's write strobe, so a
+write takes effect in the same clock as a flip-flop's would. That is safe
+because the host's write address and data are registers that hold for many
+clocks around the strobe; `src/setl.sdc` makes the latch D pins false paths.
+Simulation and formal use the equivalent flip-flop form; the gate-level
+simulation runs the latch form. TA/TB stay flip-flops (the lane writes them).
+Each lane also forms its own read byte, and the core ORs the eight.
 
 ## Example: UART transmitter (complete program)
 
