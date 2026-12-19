@@ -1107,3 +1107,64 @@ def ir_rc5(b):
     assert all(a == w for a, w in out), out
     dec = pd.rc5_decode(b.la.edges("uo0", t0), 2 * half, active=0)
     assert dec == [((s1 << 13) | (s2 << 12) | (tg << 11) | (a << 6) | c) for s1, s2, tg, a, c in frames], dec
+
+
+# ------------------------------------------------------------------ CAN node
+@protocol
+def can_node(b):
+    """CAN 2.0A, both ways on one open-drain bus: can_tx.setl (lane 0) sends
+    frames, can_rx.setl (lane 1) de-stuffs them, checks the CRC-15 and drives
+    the ACK slot, so the transmitter sees its ACK; a testbench frame with a
+    corrupted CRC is not ACKed and raises the receiver's event."""
+    from setl import can
+    tx, txs = src("can_tx.setl", 0, **{".pin rx ui0": ".pin rx uio0", ".pin txd uo0": ".pin txd uio0"})
+    rx, rxs = src("can_rx.setl", 100, **{".pin rx ui0": ".pin rx uio0"})
+    yield b.host.load_image({**tx, **rx})
+    yield b.host.write_tape(0x000, can.rx_table())
+    BIT = 48                                            # 500 kbit/s at 48 MHz, 2-lane barrel
+    yield b.host.config_lane(0, start=txs["can_tx"], ta=BIT - 5, tb=BIT - 4, msb=True,
+                             outmap=[("uio0", "od")],
+                             ctrl=isa.CTRL_CRC | isa.CTRL_CRC_LEFT | isa.CTRL_RUN_ANY | (5 << 4))
+    yield b.host.config_crc(0, poly=0x4599 << 1, init=0)
+    yield b.host.config_lane(1, start=rxs["can_rx"], ta=BIT - 34 - 3, tb=34, msb=True,
+                             outmap=[("uio0", "od")],
+                             ctrl=isa.CTRL_CRC | isa.CTRL_CRC_IN | isa.CTRL_CRC_LEFT |
+                             isa.CTRL_RUN_ANY | (5 << 4))
+    yield b.host.config_crc(1, poly=0x4599 << 1, init=0, residue=0)
+    yield b.host.config_tape(1, lbase=0)
+    yield b.host.run(0b11)
+    frames = [(0x0F0, [0x00, 0xFF]), (0x7FF, []), (0x123, [0x55, 0xAA, 1, 2, 3, 4, 5, 6])]
+    for ident, data in frames:
+        yield b.host.clear_event(0)
+        msg = can.frame(ident, data)
+        yield b.host.push(0, msg[:8])
+        yield b.wait(4 * 8 * BIT * 2)                    # room for the rest
+        if len(msg) > 8:
+            yield b.host.push(0, msg[8:])
+        yield b.wait((60 + 8 * len(data)) * BIT * 2)
+        st0 = yield b.host.status(0)
+        st1 = yield b.host.status(1)
+        assert st0["event"] == 0, f"{ident:#x}: the transmitter saw no ACK"
+        assert st1["event"] == 0, st1
+        got = list((yield b.host.pop(1, st1["rx"])))
+        want = can.rx_bytes(ident, data)
+        assert [got[0] & 7] + got[1:] == want, ([hex(x) for x in got], [hex(x) for x in want])
+    # a testbench node sends a frame with a bad CRC: no ACK, receiver event
+    bits = can.wire_bits(0x456, [0x12], bad_crc=True)
+    acked = []
+
+    def node():
+        for k, v in enumerate(bits):
+            b.pins.drive(0, v, "tbnode")
+            if k == len(bits) - 10 + 1:                   # the ACK slot
+                yield BIT
+                acked.append(b.pins.line("uio0") == 0)
+                yield BIT
+            else:
+                yield 2 * BIT
+        b.pins.release("tbnode")
+    h = b.spawn(node(), "tbnode")
+    yield b.until(b.done(h), len(bits) * 2 * BIT + 100)
+    yield b.wait(4 * BIT)
+    st1 = yield b.host.status(1)
+    assert st1["event"] == 1 and acked == [False], (st1, acked)

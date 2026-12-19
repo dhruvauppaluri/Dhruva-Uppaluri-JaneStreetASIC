@@ -28,7 +28,7 @@ FAMILY = {
     "usb_ls_tx": "USB low speed", "usb_ls_tx_48mhz": "USB low speed", "usb_ls_rx": "USB low speed",
     "usb_fs_tx": "USB full speed", "usb_fs_rx": "USB full speed",
     "eth_tx": "10BASE-T", "eth_rx": "10BASE-T", "eth_link": "10BASE-T",
-    "can_tx": "CAN", "jtag": "JTAG", "swd": "SWD",
+    "can_tx": "CAN", "can_rx": "CAN", "jtag": "JTAG", "swd": "SWD",
     "ps2_rx": "PS/2", "ps2_dev": "PS/2",
     "ws2812": "WS2812 LEDs", "manchester_tx": "Manchester",
     "nec_tx": "NEC infrared", "nec_rx": "NEC infrared", "carrier": "Clocks / IR carrier",
