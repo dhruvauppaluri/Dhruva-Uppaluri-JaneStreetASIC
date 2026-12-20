@@ -101,3 +101,80 @@ and changes nothing else.  The silicon is fixed: no RTL change is allowed.
 sigrok's own decoder for the protocol reads the pins the test recorded
 (`test/run_blind.py`), and the test runs on the RTL with the golden model in
 lockstep.  Every attempt is reported, including the ones that fail.
+
+
+# Round 2
+
+Committed **before** its draw (2026-12-20, 06:58 UTC), after round 1's six
+protocols all passed ([RESULTS.md](RESULTS.md)).
+
+## Pool
+
+Round 1's pool without the six it drew: 49 decoders, in the same order.
+Nothing was removed for being hard; a protocol that cannot be done is reported
+as a failure, with the reason.
+
+```
+ 0 ac97
+ 1 ade77xx
+ 2 adf435x
+ 3 adns5020
+ 4 amulet_ascii
+ 5 atsha204a
+ 6 avr_isp
+ 7 avr_pdi
+ 8 cc1101
+ 9 counter
+10 dcf77
+11 ds2408
+12 ds243x
+13 ds28ea00
+14 edid
+15 eeprom93xx
+16 em4305
+17 enc28j60
+18 flexray
+19 graycode
+20 hdcp
+21 iec
+22 ir_rc6
+23 jtag_ejtag
+24 jtag_stm32
+25 lm75
+26 maple_bus
+27 max7219
+28 microwire
+29 miller
+30 mlx90614
+31 morse
+32 mrf24j40
+33 mxc6225xu
+34 nes_gamepad
+35 nunchuk
+36 pan1321
+37 pca9571
+38 sda2506
+39 sdcard_sd
+40 seven_segment
+41 spdif
+42 st7735
+43 swim
+44 t55xx
+45 tca6408a
+46 tdm_audio
+47 tlc5620
+48 x2444m
+```
+
+## Draw
+
+drand mainnet, **round 6743991**, which did not exist when this section was
+committed. The same rule as round 1 on this pool: index =
+int(sha256(f"{rnd}:{k}"), 16) mod 49 for k = 0, 1, 2, ...; skip repeats;
+the first **12** distinct indices are the trial. `python3 docs/blind/draw.py 2`.
+
+## Authors and judge
+
+As in round 1. Authors may now also read the documentation added after round 1
+(the architecture's *Programming patterns and pitfalls*), so this round also
+tests whether those additions help. Every attempt is reported.
