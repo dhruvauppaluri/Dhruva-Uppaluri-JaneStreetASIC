@@ -1,0 +1,51 @@
+; Wii Nunchuk: the chip is the extension controller, an I2C target at 0x52.
+; One lane (lane 0, 2-lane barrel), no host in the data path.
+;   SCL = uio0 (input only), SDA = uio1 (input, and slot 0 open-drain).
+;   MSB-first (CTRL[0] = 1).  MATCH = 0x52, MASK = 0x7F (7-bit address).
+;   Tape page PBASE (256 bytes) is the register file: registers 0x00-0x05
+;   are the report (SX SY AX AY AZ, buttons/low bits), 0xFA-0xFF the ID.
+; Write: the first byte sets the register pointer, later bytes are stored
+; (tape wr, auto-increment): the Wii's "0x40 0x00" init lands in reg 0x40.
+; Read: bytes from tape[PTR++], one fetched after each controller ACK.
+; Two inputs are watched by alternating states (one input per state).
+.pin scl uio0
+.pin sda uio1
+.lane nunchuk
+; ---- idle: look for START (SDA falls while SCL is high)
+idle:    set 0=1 in sda wait pin                         goto i_scl
+i_scl:   in scl                    if pin goto i_sda else idle
+i_sda:   in sda                    if pin goto i_scl else start
+; ---- address: 7 bits, then R/W decides the branch (no shift: SR[6:0] = address)
+start:   cnt=7 flag clr in scl wait !pin                 goto a_hi
+a_lo:    in scl wait !pin
+a_hi:    in scl wait pin
+a_smp:   in sda shift dec          if cnt0 goto a7_lo else a_lo
+a7_lo:   in scl wait !pin
+a7_hi:   in scl wait pin
+a7_smp:  in sda                    if pin goto a_rd else a_wr
+a_wr:                              if match goto w_ack else idle
+a_rd:                              if match goto r_ack else idle
+; ---- controller writes: ACK, then bytes; STOP / repeated START seen in any bit
+w_ack:   in scl wait !pin
+w_a1:    set 0=0 in scl wait pin                         ; ACK
+w_a2:    in scl wait !pin
+d_beg:   set 0=1 cnt=8 in scl wait pin                   goto d_smp
+d_hi:    in scl wait pin
+d_smp:   in sda shift dec          if pin goto d_h1 else d_l1
+d_h1:    in scl                    if !pin goto d_nxt else d_h2
+d_h2:    in sda                    if pin goto d_h1 else start     ; repeated START
+d_l1:    in scl                    if !pin goto d_nxt else d_l2
+d_l2:    in sda                    if pin goto idle else d_l1      ; STOP
+d_nxt:                             if cnt0 goto d_byte else d_hi
+d_byte:  in flag0                  if pin goto d_st else d_ptr
+d_ptr:   ptr sr flag set set 0=0 in scl wait pin         goto w_a2   ; first byte: pointer, ACK
+d_st:    tape wr set 0=0 in scl wait pin                 goto w_a2   ; later bytes: store, ACK
+; ---- controller reads: ACK, then bytes from the tape until it NACKs
+r_ack:   in scl wait !pin
+r_a1:    set 0=0 tape rd in scl wait pin                 ; ACK; SR <= tape[PTR++]
+r_a2:    cnt=8 in scl wait !pin
+t_bit:   out 0 shift dec in scl wait pin
+t_hi:    in scl wait !pin          if cnt0 goto t_ack else t_bit
+t_ack:   set 0=1 cnt=8 in scl wait pin                   ; release for the controller's ACK
+t_smp:   in sda                    if pin goto idle else t_nxt     ; NACK: done
+t_nxt:   tape rd in scl wait !pin                        goto t_bit

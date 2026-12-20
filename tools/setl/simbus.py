@@ -107,6 +107,14 @@ class ModelBus:
         if a == isa.G_EVENTS:
             return (sum(L.event << (L.idx & 3) for L in grp)
                     | sum(L.flag << (4 + (L.idx & 3)) for L in grp))
+        if isa.G_PC <= a < isa.G_PC + 4:              # debug: the live state of each lane
+            return grp[a - isa.G_PC].pc & 0xFF
+        if isa.G_SR <= a < isa.G_SR + 4:
+            return grp[a - isa.G_SR].sr & 0xFF
+        if isa.G_CNT <= a < isa.G_CNT + 4:
+            return grp[a - isa.G_CNT].cnt & 0xFF
+        if a == isa.G_PCHI:
+            return sum(((L.pc >> 8) & 1) << (L.idx & 3) for L in grp)
         if isa.G_CRC <= a < isa.G_CRC + 32:
             L = grp[(a - isa.G_CRC) >> 3]
             r = (a - isa.G_CRC) & 7

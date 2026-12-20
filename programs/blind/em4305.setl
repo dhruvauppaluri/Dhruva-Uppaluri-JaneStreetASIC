@@ -1,0 +1,34 @@
+; EM4305 / EM4205 reader -> tag downlink (the reader's 125 kHz field, as the
+; sigrok em4305 decoder reads it: carrier edges, and "gaps" with no edges).
+;
+; Two lanes drive the same pin (uo0); the pin router ORs them.
+;   lane 1 (em_car): the 125 kHz carrier, a half period of TA+1 ticks.
+;   lane 0 (em_env): the envelope. Slot 0 = 1 is a field gap (pin held high);
+;                    slot 0 = 0 lets the carrier through.
+; Lane 0 plays symbols from the tape (one byte per symbol, MSB first, CTRL[0]=1):
+;   0x00  bit 0: carrier TA, then a gap of TA   (decoder: zero on-time / gap 15-27 FC)
+;   0x40  bit 1: carrier TB                     (decoder: one bit per 32 FC of carrier)
+;   0xC0  frame start: carrier 10 x TB (> 300 FC: ends the previous command),
+;         then the first field stop: a gap of 3 x TA (> 40 FC)
+;   0x80  end: carrier forever (and a host event)
+; TA = 20 FC, TB = 32 FC (in lane ticks), set by the host.
+
+.lane em_env
+          ptr clr                                 goto em_fetch
+em_fetch: set 0=0 tape rd                         goto em_disp
+em_disp:                                          if bit goto em_ctl else em_dat
+em_dat:   shift                                   if bit goto em_one else em_zero
+em_one:   timer=TB wait timer                     goto em_fetch
+em_zero:  timer=TA wait timer                     goto em_gap
+em_gap:   set 0=1 timer=TA wait timer             goto em_fetch
+em_ctl:   shift                                   if bit goto em_frame else em_fin
+em_frame: cnt=10                                  goto em_idle
+em_idle:  dec timer=TB wait timer                 if cnt0 goto em_ffs1 else em_idle
+em_ffs1:  set 0=1 timer=TA wait timer             goto em_ffs2
+em_ffs2:  timer=TA wait timer                     goto em_ffs3
+em_ffs3:  timer=TA wait timer                     goto em_fetch
+em_fin:   set 0=0 event wait never                goto em_fin
+
+.lane em_car
+          set 0=1 timer=TA wait timer             goto em_car0
+em_car0:  set 0=0 timer=TA wait timer             goto em_car

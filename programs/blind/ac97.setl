@@ -1,0 +1,29 @@
+; AC'97 controller (AC-link master side): SYNC and SDATA_OUT, clocked by the
+; codec's BIT_CLK (12.288 MHz), frames served from the tape with no host.
+;
+; Both full lanes run this same program; their bit engines do the wire:
+;   lane 0: engine TX NRZ, external clock (rising BIT_CLK) -> SDATA_OUT (slot 0)
+;           slot 2 = RESET# (OUTINIT 0: the codec is held in cold reset)
+;   lane 1: engine TX NRZ, external clock (rising BIT_CLK) -> SYNC (slot 0)
+; Lane 0 reads tape page PBASE=0 (the SDATA_OUT bit stream), lane 1 page
+; PBASE=1 (the SYNC bit stream: 16 ones from the bit before each frame's tag).
+; Byte 0 of each page is a preamble (both lines low), sent once; bytes 1..NB
+; are the frames (32 bytes = 256 bits each) and repeat for ever.
+;
+; Alignment: the first byte is loaded while the codec is still in reset (no
+; BIT_CLK), so both engines put out bit 0 before the first clock edge and then
+; advance on the same BIT_CLK edges for good.  Only then does lane 0 release
+; RESET#; the codec starts BIT_CLK after that.  The graph must refill each
+; engine within one byte (8 BIT_CLKs, ~31 clocks at 48 MHz): it needs ~4 ticks.
+;
+; NB (bytes of frames, <= 255) is substituted by the test: "NB" -> e.g. "128".
+
+ac97:   ptr clr                         ; PTR = PBASE:00
+        cnt=1                           ; first pass: the one-byte preamble
+a_rd:   tape rd                         ; SR <- tape[PTR++] at the next tick
+a_ser:  ser                             ; engine holding register <- SR
+        set 2=1 dec                     if cnt0 goto a_loop else a_wait   ; RESET# high
+a_wait: in brdy wait pin                goto a_rd
+a_loop: ld 1                            ; SR = 1
+        ptr sr                          ; PTR = PBASE:01 (frames start at byte 1)
+        cnt=NB in brdy wait pin         goto a_rd

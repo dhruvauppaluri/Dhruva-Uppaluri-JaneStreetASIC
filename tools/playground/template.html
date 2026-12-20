@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Splice playground</title>
+<meta name="claude:search" content="A browser playground for the Splice protocol-emulator chip. Pick a protocol program, edit its state graph, data and timer values, and run the chip's cycle-accurate golden model in the page; the pin waveform, an independent decode and every state's exact duration appear beside it. It resembles a logic analyser attached to a simulator.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=Source+Serif+4:opsz,wght@8..60,600&family=JetBrains+Mono:wght@400&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#10191e);--ink:light-dark(#121212,#e8eef1);--mute:light-dark(#4b5a63,#9fb0b9);
+--red:light-dark(#e3120b,#ff5a4f);--slate:light-dark(#2e6f8e,#7fc2e0);--panel:light-dark(#e3ecf0,#18262d);--rule:light-dark(#c9d6dc,#2a3b44);--wave:light-dark(#2e6f8e,#7fc2e0)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+.band{padding-block:clamp(20px,3vw,40px);padding-inline:max(4vw,16px);max-width:1320px;margin-inline:auto}
+header .tab{display:inline-block;background:var(--red);color:#fff;font-weight:600;font-size:14px;padding:4px 10px;margin-bottom:14px}
+h1{font:600 clamp(32px,4.5vw,48px)/1.05 "Source Serif 4",Georgia,serif;margin:0 0 10px}
+h2{font:600 22px/1.2 "Source Serif 4",Georgia,serif;margin:0 0 8px}
+p{margin:0 0 10px;max-width:70ch}
+.lede{font-size:17px;color:var(--mute)}
+#ex{display:flex;flex-wrap:wrap;gap:8px;margin:18px 0 0}
+#ex button{font:600 14px Inter,sans-serif;min-height:44px;padding:8px 14px;border:1px solid var(--rule);background:var(--bg);color:var(--ink);cursor:pointer}
+#ex button[aria-pressed=true]{background:var(--slate);border-color:var(--slate);color:#fff}
+button:focus-visible,input:focus-visible,textarea:focus-visible{outline:3px solid var(--red);outline-offset:2px}
+.grid{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:24px;align-items:start}
+@media(max-width:900px){.grid{grid-template-columns:minmax(0,1fr)}}
+.panel{background:var(--panel);padding:16px}
+#about{color:var(--mute);font-size:15px;min-height:3em}
+label{display:block;font-size:14px;font-weight:600;margin:10px 0 4px}
+textarea,input{width:100%;font:14px/1.45 "JetBrains Mono",ui-monospace,monospace;color:var(--ink);background:var(--bg);border:1px solid var(--rule);padding:8px}
+input{font-size:16px;min-height:44px}
+textarea{height:300px;resize:vertical;white-space:pre;overflow:auto}
+.row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px}
+#run{margin-top:14px;font:600 16px Inter,sans-serif;min-height:48px;width:100%;background:var(--red);color:#fff;border:0;cursor:pointer}
+#run:disabled{opacity:.55;cursor:wait}
+#status{font-size:14px;color:var(--mute);margin-top:8px;min-height:1.5em}
+.wavebox{border-top:3px solid var(--ink);padding-top:10px}
+#wave{width:100%;height:220px;display:block;touch-action:pan-y}
+.ctl{display:flex;gap:14px;flex-wrap:wrap;align-items:center;font-size:14px;color:var(--mute);margin:8px 0 14px}
+.ctl input[type=range]{width:min(220px,60vw);min-height:44px;padding:0;border:0;background:none}
+.pair{display:flex;align-items:center;gap:8px}.pair label{margin:0}
+.figs{display:flex;flex-wrap:wrap;gap:28px;margin:6px 0 16px}
+.figs b{display:block;font:600 28px/1.1 "Source Serif 4",Georgia,serif}
+.figs span{font-size:13px;color:var(--mute)}
+pre{overflow-x:auto;margin:0;font:13px/1.5 "JetBrains Mono",ui-monospace,monospace;background:var(--panel);padding:12px}
+#decode{white-space:pre-wrap;overflow-wrap:anywhere}
+footer{color:var(--mute);font-size:14px;border-top:1px solid var(--rule)}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<header class="band">
+<span class="tab">Splice</span>
+<h1>Run the chip in your browser</h1>
+<p class="lede">This is the cycle-accurate golden model of the Splice chip, the same Python the RTL is compared with on every clock of every test, running here in your browser. Pick a protocol, change its program, data or timer values, and run it: you get the pins, an independent decode, and every state's exact duration.</p>
+<div id="ex" role="group" aria-label="Examples"></div>
+</header>
+
+<main class="band grid">
+<section class="panel" aria-label="Program">
+<h2 id="title">Loading</h2>
+<p id="about"></p>
+<label for="src">Program (a state graph: one 64-bit record per line)</label>
+<textarea id="src" spellcheck="false"></textarea>
+<label for="data" id="datalabel">Data the host sends</label>
+<input id="data" autocomplete="off">
+<div class="row">
+<div><label for="ta">TA (ticks − 1)</label><input id="ta" type="number" min="0" max="65535"></div>
+<div><label for="tb">TB (ticks − 1)</label><input id="tb" type="number" min="0" max="65535"></div>
+</div>
+<button id="run" disabled>Starting Python…</button>
+<div id="status" role="status">Loading the Python runtime (about 10 MB, once)…</div>
+</section>
+
+<section aria-label="Result">
+<div class="wavebox">
+<h2>Pins</h2>
+<div class="figs" id="figs"></div>
+<svg id="wave" role="img" aria-label="Waveform of the chip's output pins"></svg>
+<div class="ctl">
+<span class="pair"><label for="zoom">Zoom</label><input id="zoom" type="range" min="0" max="100" value="0"></span>
+<span class="pair"><label for="pan">Position</label><input id="pan" type="range" min="0" max="1000" value="0"></span>
+<span id="win"></span>
+</div>
+</div>
+<h2>Decode</h2>
+<pre id="decode">Run a program to see its output decoded.</pre>
+<h2 style="margin-top:18px">Timing, read off the records</h2>
+<pre id="listing"></pre>
+</section>
+</main>
+
+<footer class="band">
+<p>The model runs in Pyodide. At 48 MHz on the 2-lane barrel one tick is 2 clocks (41.7 ns). The decodes come from the project's independent decoders (<code>test/protodec.py</code>), not from the chip's programs. Source: <code>tools/playground/</code>; the timing listing is <code>python3 -m setl.asm prog.setl -t</code>.</p>
+</footer>
+
+<script src="https://cdn.jsdelivr.net/pyodide/v0.26.4/full/pyodide.js"></script>
+<script>
+{
+const FILES = /*FILES*/{};
+const EXAMPLES = /*EXAMPLES*/{};
+const $ = id => document.getElementById(id);
+let py = null, cur = null, last = null;
+
+const ex = $("ex");
+ex.innerHTML = Object.entries(EXAMPLES).map(([k, e]) =>
+  `<button data-k="${k}" aria-pressed="false">${e.title.replace(/[&<>]/g, "")}</button>`).join("");
+ex.addEventListener("click", e => { const b = e.target.closest("button"); if (b) pick(b.dataset.k); });
+
+function pick(k) {
+  cur = k; const e = EXAMPLES[k];
+  for (const b of ex.children) b.setAttribute("aria-pressed", b.dataset.k === k);
+  $("title").textContent = e.title;
+  $("about").textContent = e.about;
+  $("src").value = e.src; $("data").value = e.data; $("ta").value = e.ta; $("tb").value = e.tb;
+  $("datalabel").textContent = (k === "uart" || k === "nmea") ? "Text the host sends" :
+    k === "dmx" ? "Start code and slots, on the tape (hex)" : "Bytes the host sends (hex)";
+  localStorage.setItem("splice-pg-ex", k);
+  if (py) run();
+}
+
+async function boot() {
+  try {
+    py = await loadPyodide();
+    for (const [path, text] of Object.entries(FILES)) {
+      const d = path.split("/").slice(0, -1).join("/");
+      if (d) try { py.FS.mkdir(d); } catch (e) {}
+      py.FS.writeFile(path, text);
+    }
+    py.runPython("import sys; sys.path.insert(0, '.'); import driver");
+    $("run").disabled = false; $("run").textContent = "Run on the golden model";
+    $("status").textContent = "Ready.";
+    run();
+  } catch (e) {
+    $("status").textContent = "Could not start Python: " + e;
+  }
+}
+
+function run() {
+  if (!py) return;
+  $("run").disabled = true; $("status").textContent = "Running…";
+  setTimeout(() => {
+    const t = performance.now();
+    py.globals.set("A", [cur, $("src").value, $("data").value, +$("ta").value || 0, +$("tb").value || 0,
+                         EXAMPLES[cur].cycles]);
+    const r = JSON.parse(py.runPython("driver.run_json(*A.to_py())"));
+    $("run").disabled = false;
+    if (r.error) { $("status").textContent = r.error; return; }
+    last = r;
+    $("status").textContent = `Simulated ${r.cycles.toLocaleString()} clocks in ${((performance.now() - t) / 1000).toFixed(1)} s.`;
+    $("decode").textContent = r.decode || "(nothing to decode)";
+    $("listing").textContent = r.listing;
+    const n = Object.values(r.edges).reduce((s, e) => s + e.length - 1, 0);
+    $("figs").innerHTML = [[r.records, "records (states)"], [(r.cycles / r.mhz).toFixed(1) + " µs", "simulated at 48 MHz"],
+      [n, "pin changes"]].map(([v, l]) => `<div><b>${v}</b><span>${l}</span></div>`).join("");
+    $("zoom").value = 0; $("pan").value = 0;
+    draw();
+  }, 20);
+}
+$("run").addEventListener("click", run);
+
+function draw() {
+  const svg = $("wave"); const W = svg.clientWidth || 600, r = last;
+  if (!r) return;
+  const pins = r.pins, H = 46, top = 14, left = 46;
+  svg.setAttribute("height", top + pins.length * (H + 18) + 28); svg.style.height = (top + pins.length * (H + 18) + 28) + "px";
+  const z = +$("zoom").value / 100, span = r.cycles * Math.pow(0.004, z);
+  const start = (r.cycles - span) * (+$("pan").value / 1000), end = start + span;
+  const x = c => left + (c - start) / span * (W - left - 8);
+  const cs = getComputedStyle(document.documentElement);
+  let s = "";
+  pins.forEach((p, i) => {
+    const y0 = top + i * (H + 18), hi = y0, lo = y0 + H;
+    const e = r.edges[p]; let d = "", lv = e.length ? e[0][1] : 0;
+    for (const [c, v] of e) { if (c > end) break; if (c >= start) { d += `${d ? "L" : "M"}${x(c).toFixed(1)},${lv ? hi : lo} L${x(c).toFixed(1)},${v ? hi : lo} `; } lv = v; }
+    if (!d) d = `M${left},${lv ? hi : lo} `;
+    d += `L${W - 8},${lv ? hi : lo}`;
+    s += `<text x="0" y="${lo - 14}" fill="var(--mute)" font-size="13" font-family="JetBrains Mono,monospace">${p}</text>`;
+    s += `<line x1="${left}" x2="${W - 8}" y1="${lo}" y2="${lo}" stroke="var(--rule)"/>`;
+    s += `<path d="${d}" fill="none" stroke="var(--wave)" stroke-width="2"/>`;
+  });
+  const yb = top + pins.length * (H + 18) + 6, ticks = 5;
+  for (let k = 0; k <= ticks; k++) {
+    const c = start + span * k / ticks, xx = x(c);
+    s += `<line x1="${xx}" x2="${xx}" y1="${top}" y2="${yb}" stroke="var(--rule)" stroke-dasharray="2 4"/>`;
+    const anchor = k === 0 ? "start" : k === ticks ? "end" : "middle";
+    s += `<text x="${xx}" y="${yb + 16}" text-anchor="${anchor}" fill="var(--mute)" font-size="13">${(c / r.mhz).toFixed(span / r.mhz < 20 ? 2 : 1)} µs</text>`;
+  }
+  svg.innerHTML = s;
+  $("win").textContent = `${(span / r.mhz).toFixed(span / r.mhz < 20 ? 2 : 1)} µs shown`;
+}
+$("zoom").addEventListener("input", draw); $("pan").addEventListener("input", draw);
+const ro = new ResizeObserver(draw); ro.observe($("wave"));
+
+pick(localStorage.getItem("splice-pg-ex") in EXAMPLES ? localStorage.getItem("splice-pg-ex") : "uart");
+boot();
+}
+</script>
+</body>
+</html>

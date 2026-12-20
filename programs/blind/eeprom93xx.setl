@@ -1,0 +1,152 @@
+; 93xx Microwire EEPROM, device side: a 93C56-style part in x16 organisation
+; (128 words of 16 bits, 8 address bits of which A7 is don't-care).
+;
+; Pins (lane inputs): CS = ui0, SK = ui1, DI = ui2.  DO = slot 0, with slot 1 as
+; its output enable (host maps slot 0 to a uio pin in tri-state mode), so DO is
+; high-impedance except while it carries read data or the ready/busy status.
+;
+; Memory: the lane's tape page PBASE, word n at bytes 2n (high) and 2n+1 (low).
+; The host must set LBASE = PBASE (the WRAL/ERAL fill loop reads word 0 back
+; with `tape lut`).  Write-enable latch = the lane's own flag (flag0).
+; TB = the self-timed write cycle (tWC) in ticks, after CS falls.
+;
+; Instructions (start bit 1, opcode, A7..A0):
+;   10 READ  (dummy 0, then D15..D0, sequential while CS stays high)
+;   01 WRITE (16 data bits)       11 ERASE (word <- FFFF)
+;   00 11xxxxxx EWEN   00 00xxxxxx EWDS   00 10xxxxxx ERAL   00 01xxxxxx WRAL (16 data bits)
+; Writes need EWEN.  After WRITE/ERASE/ERAL/WRAL and CS low, DO shows busy (0)
+; while CS is high, then ready (1) until the next start bit or CS low.
+;
+; Every received bit: wait SK low, then poll SK and CS in turn (CS low aborts),
+; and sample DI one tick after SK is seen high.  Data out changes on SK rising.
+
+.pin CS ui0
+.pin SK ui1
+.pin DI ui2
+
+.lane ee93
+idle:   set 1=0 in CS wait !pin              goto sel        ; release DO, wait for deselect
+sel:    set 1=0 in CS wait pin               goto st_h       ; wait for select
+
+; ---- start bit: the first SK rising edge with DI high
+st_h:   in SK wait !pin
+st_a:   in SK if pin goto st_s else st_b
+st_b:   in CS if pin goto st_a else sel
+st_s:   in DI if pin goto o1_h else st_h
+
+; ---- opcode, first bit
+o1_h:   set 1=0 in SK wait !pin                              ; DO off (it may show ready)
+o1_a:   in SK if pin goto o1_s else o1_b
+o1_b:   in CS if pin goto o1_a else sel
+o1_s:   in DI if pin goto p1_h else p0_h
+
+; ---- opcode, second bit (first was 1): 11 ERASE, 10 READ
+p1_h:   in SK wait !pin
+p1_a:   in SK if pin goto p1_s else p1_b
+p1_b:   in CS if pin goto p1_a else sel
+p1_s:   in DI cnt=8 if pin goto ea_h else ra_h
+
+; ---- opcode, second bit (first was 0): 01 WRITE, 00 extended
+p0_h:   in SK wait !pin
+p0_a:   in SK if pin goto p0_s else p0_b
+p0_b:   in CS if pin goto p0_a else sel
+p0_s:   in DI cnt=8 if pin goto wa_h else xa_h
+
+; ================================================================ READ
+ra_h:   in SK wait !pin
+ra_a:   in SK if pin goto ra_s else ra_b
+ra_b:   in CS if pin goto ra_a else sel
+ra_s:   in DI shift dec if cnt0 goto rd_p else ra_h
+rd_p:   set 0=0 set 1=1 in zero shift ptr sr               ; dummy 0; PTR = 2*(A & 7F)
+rd_t:   tape rd                                            ; SR <- next byte
+rd_c:   cnt=8
+do_h:   in SK wait !pin
+do_a:   in SK if pin goto do_s else do_b
+do_b:   in CS if pin goto do_a else idle                   ; CS low ends the read
+do_s:   out 0 shift dec if cnt0 goto rd_t else do_h        ; next bit on SK rising
+
+; ================================================================ ERASE
+ea_h:   in SK wait !pin
+ea_a:   in SK if pin goto ea_s else ea_b
+ea_b:   in CS if pin goto ea_a else sel
+ea_s:   in DI shift dec if cnt0 goto er_p else ea_h
+er_p:   in zero shift ptr sr
+er_e:   in flag0 if pin goto er_f else idle                ; write-protected: ignore
+er_f:   ld 0xFF
+er_w:   tape wr
+        tape wr                              goto w_end
+
+; ================================================================ WRITE
+wa_h:   in SK wait !pin
+wa_a:   in SK if pin goto wa_s else wa_b
+wa_b:   in CS if pin goto wa_a else sel
+wa_s:   in DI shift dec if cnt0 goto wr_p else wa_h
+wr_p:   in zero shift ptr sr
+wr_e:   in flag0 cnt=8 if pin goto wh_h else idle
+wh_h:   in SK wait !pin
+wh_a:   in SK if pin goto wh_s else wh_b
+wh_b:   in CS if pin goto wh_a else sel
+wh_s:   in DI shift dec if cnt0 goto wh_w else wh_h
+wh_w:   tape wr                                            ; D15..D8
+wh_c:   cnt=8
+wl_h:   in SK wait !pin
+wl_a:   in SK if pin goto wl_s else wl_b
+wl_b:   in CS if pin goto wl_a else sel
+wl_s:   in DI shift dec if cnt0 goto wl_w else wl_h
+wl_w:   tape wr                              goto w_end    ; D7..D0
+
+; ---- self-timed write cycle: DO = busy while selected, then ready
+w_end:  in CS wait !pin
+busy:   timer=TB
+bz_l:   in CS if pin goto bz_h else bz_lt
+bz_lt:  set 1=0 if timer goto sel else bz_l               ; deselected: DO off
+bz_h:   set 0=0 set 1=1 in CS if pin goto bz_ht else bz_lt  ; selected: DO = busy
+bz_ht:  if timer goto ready else bz_h
+ready:  set 0=1 set 1=1                      goto st_h
+
+; ================================================================ extended (00)
+xa_h:   in SK wait !pin
+xa_a:   in SK if pin goto xa_s else xa_b
+xa_b:   in CS if pin goto xa_a else sel
+xa_s:   in DI shift dec if cnt0 goto x_7 else xa_h
+x_7:    if bit goto x_1 else x_0                           ; A7
+x_1:    in zero shift if bit goto ewen else eral           ; 11 EWEN, 10 ERAL
+x_0:    in zero shift if bit goto wral else ewds           ; 01 WRAL, 00 EWDS
+ewen:   flag set                             goto idle
+ewds:   flag clr                             goto idle
+
+; ---- ERAL: after CS low, every byte <- FF
+eral:   in flag0 if pin goto el_w else idle
+el_w:   in CS wait !pin
+        ptr clr
+        ld 0xFF
+        tape wr
+        tape wr                              goto fill
+
+; ---- WRAL: 16 data bits into word 0, then (after CS low) copied to words 1-127
+wral:   in flag0 if pin goto wl_p else idle
+wl_p:   ptr clr
+        cnt=8
+ah_h:   in SK wait !pin
+ah_a:   in SK if pin goto ah_s else ah_b
+ah_b:   in CS if pin goto ah_a else sel
+ah_s:   in DI shift dec if cnt0 goto ah_w else ah_h
+ah_w:   tape wr
+        cnt=8
+al_h:   in SK wait !pin
+al_a:   in SK if pin goto al_s else al_b
+al_b:   in CS if pin goto al_a else sel
+al_s:   in DI shift dec if cnt0 goto al_w else al_h
+al_w:   tape wr
+        in CS wait !pin
+
+; ---- fill words 1-127 from word 0 (PTR = 2); DO shows busy whenever CS is high
+fill:   cnt=127
+f_cs:   in CS if pin goto f_ch else f_cl
+f_ch:   set 0=0 set 1=1 ld 0                 goto f_1
+f_cl:   set 1=0 ld 0
+f_1:    tape lut                                           ; SR <- word 0 high
+        tape wr
+        ld 1
+        tape lut                                           ; SR <- word 0 low
+        tape wr dec                          if cnt0 goto busy else f_cs

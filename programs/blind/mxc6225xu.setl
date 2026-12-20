@@ -1,0 +1,65 @@
+; MEMSIC MXC6225XU orientation sensor as an I2C target (address 0x2A).
+; One lane (lane 0), MSB-first (CTRL[0]=1).  MATCH=0x54 MASK=0xFE (address 0x2A).
+; Pins: SDA = uio0 (input 8, slot 0 mapped open-drain to uio0), SCL = uio1 (input 9).
+; Register file = tape page PBASE: 0 XOUT, 1 YOUT, 2 STATUS, 3 DETECTION.
+; The tape pointer is the register pointer: it auto-increments like the chip's.
+; START/STOP are watched for on the first bit of every received byte.
+.pin sda uio0
+.pin scl uio1
+
+; ---- idle: wait for START (SDA falls while SCL is high)
+mxc6225xu:
+i_hi:   in sda wait pin                             ; SDA released
+i_lo:   in sda wait !pin                            ; SDA fell
+i_chk:  in scl if pin goto a0 else i_hi             ; SCL high: START
+
+; ---- address byte: 7 address bits, then R/W
+a0:     cnt=7 in scl wait !pin
+a1:     in scl wait pin
+a2:     in sda shift dec if cnt0 goto a7 else a0w
+a0w:    in scl wait !pin goto a1
+a7:     in scl wait !pin
+a8:     in scl wait pin
+a9:     in sda shift if pin goto ar else aw          ; R/W bit
+ar:     in scl wait !pin if match goto rack else i_hi
+aw:     in scl wait !pin if match goto wack else i_hi
+
+; ---- write: ACK the address, then the register pointer byte
+wack:   set 0=0 in scl wait pin                      ; ACK
+wack2:  in scl wait !pin
+p0:     set 0=1 cnt=8 in scl wait pin                ; release; first bit high
+p1:     in sda shift dec if pin goto p_h else p_l
+p_h:    in scl if !pin goto p_nx else p_h2           ; sampled 1: SDA falling = Sr
+p_h2:   in sda if !pin goto a0 else p_h
+p_l:    in scl if !pin goto p_nx else p_l2           ; sampled 0: SDA rising = STOP
+p_l2:   in sda if pin goto i_hi else p_l
+p_nx:   in scl wait pin
+p_s:    in sda shift dec if cnt0 goto p_end else p_w
+p_w:    in scl wait !pin goto p_nx
+p_end:  in scl wait !pin
+p_ack:  set 0=0 ptr sr in scl wait pin               ; PTR <- register; ACK
+p_ack2: in scl wait !pin
+
+; ---- write: data bytes into the register file (PTR++)
+d0:     set 0=1 cnt=8 in scl wait pin
+d1:     in sda shift dec if pin goto d_h else d_l
+d_h:    in scl if !pin goto d_nx else d_h2
+d_h2:   in sda if !pin goto a0 else d_h              ; repeated START -> address
+d_l:    in scl if !pin goto d_nx else d_l2
+d_l2:   in sda if pin goto i_hi else d_l             ; STOP -> idle
+d_nx:   in scl wait pin
+d_s:    in sda shift dec if cnt0 goto d_end else d_w
+d_w:    in scl wait !pin goto d_nx
+d_end:  in scl wait !pin
+d_ack:  set 0=0 tape wr in scl wait pin              ; register <- byte; ACK
+d_ack2: in scl wait !pin goto d0
+
+; ---- read: ACK the address, then serve registers from PTR
+rack:   set 0=0 tape rd in scl wait pin              ; ACK; prefetch register
+rack2:  cnt=8 in scl wait !pin
+t_out:  out 0 shift dec in scl wait pin              ; drive bit at SCL low
+t_hi:   in scl wait !pin if cnt0 goto t_rel else t_out
+t_rel:  set 0=1 in scl wait pin                      ; release for the controller's ACK
+t_acks: cnt=8 in sda if pin goto t_nack else t_ack
+t_ack:  tape rd in scl wait !pin goto t_out          ; ACK: next register
+t_nack: in scl wait !pin goto i_hi                   ; NACK: wait for STOP / Sr

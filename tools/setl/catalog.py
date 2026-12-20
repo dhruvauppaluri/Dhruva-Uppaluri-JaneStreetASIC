@@ -70,6 +70,13 @@ HOSTLESS = {
 BLIND = {
     "ds1307": "DS1307 RTC", "rtc8564": "RTC-8564", "em4100": "EM4100 RFID",
     "nrf24l01": "nRF24L01", "rfm12": "RFM12", "rc_encode": "PT2262 remote (rc_encode)",
+    # round 2
+    "adf435x": "ADF435x PLL synthesizer", "mxc6225xu": "MXC6225XU accelerometer",
+    "nunchuk": "Wii Nunchuk", "ade77xx": "ADE77xx energy meter",
+    "seven_segment": "Seven-segment display", "avr_pdi": "AVR PDI programming",
+    "ac97": "AC'97 audio link", "tca6408a": "TCA6408A I/O expander",
+    "atsha204a": "ATSHA204A crypto device", "eeprom93xx": "93xx Microwire EEPROM",
+    "maple_bus": "Maple Bus (Dreamcast)", "em4305": "EM4305 RFID (reader side)",
 }
 FAMILY.update(BLIND)
 ENGINE_OPS = re.compile(r"\b(ser|des|be on|be off|be rx|be tx|stuff on|stuff off)\b")
@@ -116,7 +123,15 @@ def main():
                        glob.glob(os.path.join(ROOT, "programs", "blind", "*.setl"))):
         name = os.path.splitext(os.path.basename(path))[0]
         txt = open(path).read()
-        img, _, _ = assemble(txt)
+        while True:
+            try:
+                img, _, _ = assemble(txt)
+                break
+            except Exception as e:      # a constant its test supplies (src(..., NB=...)):
+                m = re.search(r"bad number '([A-Za-z_]\w*)'", str(e))
+                if not m:               # any value counts the same records
+                    raise
+                txt = f".const {m.group(1)} 1\n" + txt
         first = ""
         for line in txt.splitlines():
             if line.startswith(";") and "GENERATED" not in line and line.strip("; "):

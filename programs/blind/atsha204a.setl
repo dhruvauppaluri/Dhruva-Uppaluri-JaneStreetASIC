@@ -1,0 +1,66 @@
+; ATSHA204A crypto-authentication device (I2C target, 8-bit address 0xC8/0xC9),
+; one lane, served from the tape with no host in the loop.
+;
+; Lane config: msb=1, MATCH=0x64 MASK=0x7F (7-bit address), slot 0 = SDA
+; (open-drain), OUTINIT slot 0 = 1. SCL on uio0, SDA on uio1 (inputs).
+; Tape: PBASE page = command buffer (offset 0 = word address, 1 = count,
+; 2 = opcode: the response selector; initially 0 = the wake response) followed
+; by the canned responses; LBASE page = opcode -> response offset.
+; A wake pulse (SDA low with SCL high, then released) looks like START+STOP and
+; is absorbed by the address receiver, which waits for SCL to fall.
+
+.pin scl uio0
+.pin sda uio1
+
+atsha:     set 0=1                                  ; release SDA
+idle:      in sda wait pin                          goto idle_scl
+idle_scl:  in scl if pin goto idle_sda else idle    ; both high: bus free
+idle_sda:  in sda if !pin goto got_start else idle_sc2
+idle_sc2:  in scl if pin goto idle_sda else idle
+got_start: cnt=7                                    ; START (or wake): 7 address bits
+a_lo:      in scl wait !pin
+a_hi:      in scl wait pin
+a_sh:      in sda shift dec  if cnt0 goto a_rw_lo else a_lo
+a_rw_lo:   in scl wait !pin  if match goto a_rw_hi else idle
+a_rw_hi:   in scl wait pin
+a_rw:      in sda if pin goto r_ack else w_ack      ; R/W bit
+
+; ---- write: store every byte from offset 0 of the command buffer
+w_ack:     in scl wait !pin
+w_ack0:    set 0=0 ptr clr                          ; ACK the address
+w_ack_h:   in scl wait pin
+w_ack_l:   in scl wait !pin
+w_rel:     set 0=1 cnt=8
+w_b7h:     in scl wait pin
+w_b7:      in sda if pin goto w_h1 else w_h0        ; bit 7: watch for STOP / repeated START
+w_h1:      in scl if !pin goto w_sh1 else w_h1s
+w_h1s:     in sda if pin goto w_h1 else got_start   ; SDA fell, SCL high: repeated START
+w_h0:      in scl if !pin goto w_sh0 else w_h0s
+w_h0s:     in sda if !pin goto w_h0 else idle       ; SDA rose, SCL high: STOP
+w_sh1:     in one shift dec                         goto w_lo
+w_sh0:     in zero shift dec                        goto w_lo
+w_lo:      in scl wait !pin
+w_hi:      in scl wait pin
+w_bit:     in sda shift dec  if cnt0 goto w_byte else w_lo
+w_byte:    in scl wait !pin
+w_ack2:    set 0=0 tape wr                          goto w_ack_h  ; ACK, tape[PTR++] <- byte
+
+; ---- read: serve the response selected by the last opcode
+r_ack:     in scl wait !pin
+r_ack0:    set 0=0 ld 2                             ; ACK the address
+r_p:       ptr sr                                   ; PTR <- buffer offset 2
+r_rd:      tape rd                                  ; SR <- opcode
+r_lut:     tape lut                                 ; SR <- response offset
+r_ptr:     ptr sr
+r_first:   tape rd                                  ; SR <- first response byte
+r_ack_h:   in scl wait pin
+r_ack_l:   in scl wait !pin
+r_cnt:     cnt=8
+r_out:     out 0 shift dec                          ; SDA <- bit (MSB first)
+r_h:       in scl wait pin
+r_l:       in scl wait !pin  if cnt0 goto r_rel else r_out
+r_rel:     set 0=1                                  ; release for the controller's ACK
+r_mh:      in scl wait pin
+r_m:       in sda if pin goto idle else r_next      ; NACK: done
+r_next:    tape rd                                  ; next byte
+r_ml:      in scl wait !pin                         goto r_cnt

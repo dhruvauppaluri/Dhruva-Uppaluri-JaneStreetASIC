@@ -116,13 +116,24 @@ COCOTB_TEST_MODULES=test_protocols`, in CI): the records and the tape then live
 in the macros' behavioural models, which power up with random contents. That
 run caught three tests that let a program prefetch a tape byte they had never
 written (the last was a blind-trial program, whose prefetched byte is discarded
-before use); the tests now write it. All 48 pass.
+before use); the tests now write it.
 
-The 7 blind-trial tests (`blind_*`, from `test/blind_<name>.py`, unchanged
-except for that one tape byte) are part of the suite: they run on the model, on
+The 19 blind-trial tests (`blind_*`, from `test/blind_<name>.py`; two rounds, 18
+protocols; unchanged except for that one tape byte) are part of the suite: they run on the model, on
 the RTL in lockstep, on the IHP models and under sigrok in every CI run. How
 they were made: [blind/README.md](blind/README.md); results and what their
 authors had to discover: [blind/RESULTS.md](blind/RESULTS.md).
+
+sigrok judging ([SIGROK.md](SIGROK.md), `test/sigrok_judge.py`): 62 waveforms
+from these tests are decoded by 50 of sigrok's own decoders, matched as whole
+words in order; 62 of 62 pass. Library programs first tested only in the cocotb
+suite (WS2812, JTAG, SWD, Modbus RTU, USB low speed, the SPI controller in all four
+modes, an I²C EEPROM) are here again as bench tests so that sigrok judges them.
+
+Timing listings (`test/test_timing_model.py`): `python3 -m setl.asm prog.setl -t`
+claims an exact duration for every state, read off its record. The test runs
+programs on the model and checks the pin-edge spacing against the claim, to the
+clock, on 2-, 4- and 8-lane barrels and dividers, including a data-dependent path.
 
 Stress ([STRESS.md](STRESS.md), `test/stress.py`): each receiver is swept
 against a testbench sender with a clock error until frames stop arriving
@@ -217,6 +228,17 @@ make SETL_MEM=small                   # same tests, 64-word fallback memory
 make COCOTB_TEST_MODULES=test_random  # random co-simulation (SETL_SEEDS, SETL_CYCLES, SETL_SEED0)
 make GATES=yes                        # gate level (after the GDS action has produced a netlist)
 ```
+
+## 5. Routed netlist vs RTL (partial)
+
+`formal/equiv/run.sh` pairs the routed gate-level netlist with the RTL register by
+register (every flip-flop in the netlist kept its RTL name) and asks Yosys
+(`equiv_simple`, `equiv_induct`) to prove each pair, with the SRAM macros cut so
+that the proof holds for any memory contents. 3,607 of 6,852 correspondence
+points are proven; the latch-based configuration registers and what they feed
+are open ([formal/equiv/README.md](../formal/equiv/README.md)). It is not a full
+equivalence proof; the routed netlist is checked as a whole by gate-level
+simulation (section 2b).
 
 ## Not yet done (see the plan)
 

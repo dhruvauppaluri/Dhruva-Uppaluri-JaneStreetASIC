@@ -418,3 +418,50 @@ discover.
 * **Rate-free programs.** Put bit times in `TA`/`TB` (or constants) rather than
   counting ticks in states, so one program runs at any rate the host sets.
 
+Found in round 2 of the trial (twelve more protocols):
+
+* **`bit` looks at the out end, not at the bit just received.** With MSB-first
+  shifting, a received bit enters SR[0] while `bit` tests SR[7], so a target cannot
+  branch on the bit it just shifted in (an I²C R/W bit, a Microwire opcode bit).
+  Branch on the pin in the sampling state instead (`in sda if pin ...`). `match`, by
+  contrast, sees SR after the shift.
+* **A state re-entered runs its entry action again.** A polling loop that goes back
+  through a state with `set` re-applies it every pass. If another state changed the
+  same slot in between, the pin glitches for a tick (the blind 93xx EEPROM released
+  DO for one tick this way). Put `set` only in states entered once per level.
+* **Up to 4 pins change in the same clock.** A lane's slots change together; two
+  lanes never change in the same clock, and which lane moves first depends on the
+  barrel phase when RUN was written. A wide parallel bus (seven-segment) must
+  tolerate a one-clock skew: the blind program steps through a pattern no digit uses.
+* **Several lanes may drive one pin.** Slots mapped to the same pin are OR-ed, values
+  and enables. Open-drain slots of two lanes on one pin make a wired-AND bus (the
+  blind Maple Bus host and device share SDCKA/SDCKB); a second lane holding a pin
+  high gates another lane's carrier (the blind EM4305 reader).
+* **Random reads without moving the pointer.** `tape lut` reads tape[{LBASE, SR}]
+  and leaves PTR alone. With LBASE = PBASE it reads the lane's own data page at
+  random (a bulk copy, or a register read while PTR stays on another).
+* **The pointer runs over the whole tape.** `PTR++` carries across pages (11
+  bits); it does not wrap within the PBASE page.
+* **The CRC unit follows the lane's bit order** (`CTRL[0]`), and `CTRL[2]` (CRC fed
+  by the input bit) is fixed per lane. An LSB-first CRC over an MSB-first bus
+  (ATSHA204A) cannot be computed from the wire; a lane that both receives and sends
+  can check a received CRC by replaying the stored bytes through the unit.
+* **Halting.** `wait never` (condition 15) parks a lane for good.
+* **Bit engine, external clock.** A byte loaded while the engine is idle starts
+  at once, not on the next clock edge, and an engine that runs dry restarts the
+  same way: load the first byte while the external clock is stopped (the blind
+  AC'97 controller loads both engines while RESET# holds BIT_CLK), or one byte
+  ahead (the blind ADE7758 loads a dummy byte), and never let it run dry
+  mid-frame. From an external clock edge to the pin takes 4 clocks (83 ns at
+  48 MHz): 2 synchroniser flops, the engine, the output flop.
+* **Bit engine, clock out.** With CLKOUT the clock idles low, has its rising edge
+  at mid-bit (SPI mode 0) and is gapless while bytes are fed back to back; the high
+  phase is PER/2+1 clocks, so an odd PER gives a symmetric clock.
+* **Full-duplex SPI targets** need both full lanes: one engine receives, the other
+  transmits, and a link carries bytes between them. Toggling `be off` / `be on` at
+  chip select realigns the receiver's byte boundary.
+* **Host tape writes while lanes run** are granted in any clock in which no lane
+  touches the tape; one that cannot get such a clock in time is dropped and sets
+  HOSTERR[0], so check it. Several blind tests update a register file on the tape
+  while their target runs, with HOSTERR clear.
+

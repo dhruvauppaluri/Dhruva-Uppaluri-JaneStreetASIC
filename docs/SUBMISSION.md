@@ -6,27 +6,30 @@ In the order the competition weighs things. Every claim links to its evidence.
 
 Splice has no fixed protocol logic and no CPU. A protocol is a state graph in
 SRAM (one 64-bit record per state) that one of eight lanes executes; loading
-a different graph makes it a different protocol. Most of the 90 programs in
+a different graph makes it a different protocol. Most of the 102 programs in
 [PROTOCOLS.md](PROTOCOLS.md) were written after the layout closed, and none
 of them changed a gate. Examples of protocols with nothing built for them: DMX512, LIN with auto-baud, 1-Wire
 (both sides), HDMI-CEC, ARINC 429, MIL-STD-1553, DALI, SENT, Qi, USB Power
 Delivery (both ways), ISO 7816, NMEA 0183, DCC. How a protocol is written:
 [TUTORIAL.md](TUTORIAL.md); the instruction set: [ARCHITECTURE.md](ARCHITECTURE.md).
 
-**Tested blind.** A public random beacon (drand) drew six protocols from sigrok's
-catalogue after the pool and the rules were committed: EM4100 RFID, the RFM12 and
-nRF24L01 radios, the DS1307 and RTC-8564 clocks, and PT2262 remote codes. Each was
-written by a fresh author who had only the documents and tools. **All six pass** the
-golden model, sigrok's own decoder and the RTL in lockstep ([blind/RESULTS.md](blind/RESULTS.md)).
-Several are the device itself, not a controller: the DS1307 keeps time on a second lane.
+**Tested blind, twice.** In two rounds a public random beacon (drand) drew 18
+protocols from sigrok's catalogue, each round after its pool, count and rule were
+committed. Each was written by a fresh author who had only the documents and tools.
+**All 18 pass** the golden model, sigrok's own decoder and the RTL in lockstep
+([blind/RESULTS.md](blind/RESULTS.md)). Most make the chip the device itself: a
+DS1307 that keeps time, an AC'97 controller at the real 12.288 MHz bit clock, a
+Dreamcast Maple Bus host and controller sharing one bus, an ATSHA204A, a Wii
+Nunchuk. What the authors had to discover went back into the documents between
+rounds, and round 2's authors had fewer surprises.
 
 ## 2. Protocols demonstrated
 
-90 programs, 51 families, each with a test that drives the chip only through
+102 programs, 63 families, each with a test that drives the chip only through
 its host port and pins and checks the pins with an independent decoder or
-device model ([VERIFICATION.md](VERIFICATION.md)). Twenty-seven of those waveforms
-are also judged by **sigrok's own protocol decoders**, which this project did
-not write: 27 of 27 pass ([SIGROK.md](SIGROK.md)). The stretch goals are all
+device model ([VERIFICATION.md](VERIFICATION.md)). Sixty-two of those waveforms
+are also judged by **50 of sigrok's own protocol decoders**, which this project
+did not write: 62 of 62 pass ([SIGROK.md](SIGROK.md)). The stretch goals are all
 there: USB low and full speed (TX, RX, and a full device), 10BASE-T (TX, RX,
 link pulses), plus JTAG, SWD, PS/2 and CAN (TX, RX and ACK).
 
@@ -53,8 +56,10 @@ link pulses), plus JTAG, SWD, PS/2 and CAN (TX, RX and ACK).
   (`tools/setl/model.py`), compared with the RTL on **every clock of every
   test**, every lane and engine register, not just the pins.
 * Tests written once, run on the model (seconds) and on the RTL, again with
-  the IHP SRAM macro models (all 48 protocol tests pass), and on the **routed
-  gate-level netlist** (all 40 protocol tests written before the blind trial pass).
+  the IHP SRAM macro models (all 67 protocol tests), and on the **routed
+  gate-level netlist** (the 40 protocol tests written before the blind trial).
+* Exact timing read off the records: `asm -t` lists every state's duration,
+  checked against the model to the clock (`test/test_timing_model.py`).
 * Stress: every receiver swept against a sender with a clock error
   ([STRESS.md](STRESS.md); the sweep found and fixed a weak MIL-STD-1553
   receiver, ±1.5 % to ±8.5 %), and eight protocols at once.
@@ -76,7 +81,7 @@ repository and by CI.
 
 ## What it is not (yet)
 
-Not fabricated. The blind trial is six protocols; the leading entries ran
-14 and 34 ([COMPETITION.md](COMPETITION.md)). Formal
+Not fabricated. The blind trial is 18 protocols; the leading entry ran 34
+([COMPETITION.md](COMPETITION.md)). Formal
 equivalence of the RTL to the model is not proved; the evidence is lockstep
 simulation and random co-simulation.

@@ -1,5 +1,9 @@
 # Blind trial: results
 
+**Eighteen of eighteen pass, in two rounds.** Round 2 is [below](#round-2-twelve-more-twelve-pass).
+
+## Round 1: six of six
+
 **Six of six pass.** The protocols were drawn by drand round 6743379 from a pool of 55
 sigrok decoders that Splice had no program for ([README.md](README.md),
 [DRAW.txt](DRAW.txt)); the pool, the rule and the procedure were committed before the
@@ -32,7 +36,7 @@ authors also tested the tests: the RTC-8564 author ran three deliberately broken
 programs and saw each fail, and the rc_encode author changed one expected value and
 saw the sigrok judge fail.
 
-## What each author built
+### What each author built
 
 **EM4100.** The 64-bit frame (9 header ones, 10 rows of 4 data bits with even parity,
 column parity, a stop bit) sits on the tape as 8 bytes; the lane feeds them to its bit
@@ -66,7 +70,7 @@ and once a second it counts BCD seconds, minutes and hours (24 h) through a tape
 table, unless the clock-halt bit is set. With DIV = 255 and TA = 46874 it is
 exactly 1 Hz at 48 MHz.
 
-## Limits the authors reported
+### Limits the authors reported
 
 None of these stopped a protocol; each is a limit of the emulation, recorded so a
 reader can judge it.
@@ -84,7 +88,7 @@ reader can judge it.
   frequency (`Axxx`) and sync-pattern (`CExx`) commands. The rtc8564 decoder ignores the
   address and stalls after a NACK. So those waveforms leave them out.
 
-## What the documents did not tell them, and what changed
+### What the documents did not tell them, and what changed
 
 The point of a blind trial is to find out whether the documents are enough. They
 were: no author needed help. Some rules had to be discovered by assembling, reading
@@ -107,3 +111,77 @@ After the trial, the IHP SRAM-model run found one more thing. rc_encode's progra
 prefetches one tape byte past its 12-byte table, which its sync step discards. That is
 harmless on silicon, but the macro model's unwritten memory is X. The test now writes that
 byte; the program is unchanged.
+
+
+## Round 2: twelve more, twelve pass
+
+Drawn by drand round 6743991 from the 49 decoders round 1 left
+([README.md](README.md#round-2), [DRAW2.txt](DRAW2.txt)). The pool, the count of 12
+and the rule were committed and pushed before that round existed; nothing was taken
+out for being hard (AC'97 runs a 12.288 MHz bit clock, the Maple Bus 2 Mb/s). The
+authors could read everything round 1 added to the documentation. Same three
+judges; I re-ran all twelve myself on the model, under sigrok and on the RTL.
+
+One slip, reported: `draw.py` first read the round number from the first
+"round <n>" in the section, which in round 2's text is "round 1", and printed a draw
+from drand round 1. The rule names round 6743991, so that output was discarded; the
+script now reads the bolded round, and round 1 still reproduces.
+
+| protocol | what the chip is | records | lanes | sigrok values | timing |
+|---|---|---:|---|---:|---|
+| [ADF435x](../../programs/blind/adf435x.setl) | programs a 4.4 GHz PLL synthesizer from the tape, no host | 9 | lane 0 + engine | 21 | real (12 MHz CLK) |
+| [MXC6225XU](../../programs/blind/mxc6225xu.setl) | the accelerometer, as an I²C sensor | 46 | 1 | 6 | real, 375 kHz |
+| [Wii Nunchuk](../../programs/blind/nunchuk.setl) | the controller accessory, as an I²C target | 34 | 1 | 9 + 8 + 6 | real, 400 kHz |
+| [ADE7758](../../programs/blind/ade77xx.setl) | the energy meter's full-duplex SPI port | 36 | 2, both engines + a link | 18 | real, 2 MHz SCLK |
+| [Seven-segment](../../programs/blind/seven_segment.setl) | an 8-pin display driver, digits from the tape | 37 | 2 | 24 | real |
+| [AVR PDI](../../programs/blind/avr_pdi.setl) | an ATxmega programmer running a session from the tape | 78 | 2 | 11 | real, 1 MHz PDI_CLK |
+| [AC'97](../../programs/blind/ac97.setl) | the controller at the real 12.288 MHz BIT_CLK | 9 | 2, both engines | 56 | real |
+| [TCA6408A](../../programs/blind/tca6408a.setl) | the I/O expander, inputs XOR polarity kept live | 88 | 2 | 26 | real, 400 kHz |
+| [ATSHA204A](../../programs/blind/atsha204a.setl) | the crypto device's I²C command protocol | 48 | 1 | 50 | real, 400 kHz |
+| [93xx EEPROM](../../programs/blind/eeprom93xx.setl) | a 93C56 Microwire EEPROM, with ready/busy | 101 | 1 | 49 | real, 2 MHz SK |
+| [Maple Bus](../../programs/blind/maple_bus.setl) | the Dreamcast host *and* a controller on one bus | 131 | 2 | 236 | real, 2 Mb/s |
+| [EM4305](../../programs/blind/em4305.setl) | the RFID reader's 125 kHz field: Login, Write Word | 16 | 2 | 25 | real |
+
+Every author again made the chip the device, or the complete controller, not a
+helper. The ADF435x author checked that one wrong expected value fails the sigrok
+judge; the AVR PDI author that breaking the parity (POLY = 0) fails the test; and the
+Maple Bus test plants a bad checksum that the device must ignore.
+
+**What they could not do, and why.** None stopped a protocol. AC'97 sends but does not
+receive SDATA_IN: that needs a third clock-rate engine, and only lanes 0-1 have one.
+ATSHA204A answers with canned responses: its CRC is LSB-first over an MSB-first bus,
+which the lane's CRC unit (bit order fixed per lane) cannot compute from the wire, and
+there is no SHA engine. TCA6408A cannot drive its 8 port pins: with SCL and SDA that
+needs 10 bidirectional pins and the chip has 8. The external-clock engines limit an
+SPI target to about 4 MHz.
+
+**What the documentation was missing.** Round 1's additions covered most of it: the
+MXC6225XU and TCA6408A programs passed on their first run, and the MXC6225XU author
+wrote that the pitfalls section covered everything it needed. New findings, now in
+[ARCHITECTURE.md](../ARCHITECTURE.md#programming-patterns-and-pitfalls) and the
+tutorial:
+
+| found by | what was missing | now |
+|---|---|---|
+| MXC6225XU, Nunchuk, ATSHA204A, 93xx, TCA6408A | `bit` tests the out end of SR, not the bit just shifted in | a pitfall: branch on the pin |
+| ADF435x, AVR PDI, EM4305 | `.lane NAME` already defines the label NAME | the tutorial |
+| ATSHA204A | a `goto` on its own line is a separate one-tick state | the tutorial |
+| 93xx EEPROM | a re-entered state re-runs its `set`, which can glitch a pin | a pitfall |
+| AC'97, ADE7758 | an external-clock engine starts a byte loaded while idle at once, and restarts the same way after running dry; clock to pin is 4 clocks | the engine pitfalls |
+| ADF435x | CLKOUT's idle level, phase and duty | the engine pitfalls |
+| ADE7758 | a full-duplex SPI target needs both engines and a link; `be off`/`be on` realigns | a pattern |
+| Seven-segment | two lanes never change pins in the same clock | a pitfall |
+| Maple Bus, EM4305 | slots of several lanes on one pin are OR-ed (a wired-AND bus, a gated carrier) | a pattern |
+| 93xx EEPROM, TCA6408A | `tape lut` reads without moving PTR (random reads with LBASE = PBASE) | a pattern |
+| MXC6225XU | the pointer carries across the whole tape | a pitfall |
+| ATSHA204A, Maple Bus | the CRC unit's bit order and input are fixed per lane | a pitfall |
+| AVR PDI | `wait never` halts a lane | a pitfall |
+| Seven-segment, EM4305 | the model bus read the PC/SR/CNT debug registers as 0 | **fixed** in `tools/setl/simbus.py` |
+| Nunchuk | host tape writes while lanes run | documented, with HOSTERR[0] |
+
+sigrok's own decoders had more bugs than the chip had limits: maple_bus files frame
+errors under `source`; nunchuk labels only the first read of a capture and ignores a
+repeated START; mxc6225xu crashes past register 3 and prints signed values unsigned;
+atsha204a raises on an unknown opcode; avr_pdi compares a string with an int in its
+BREAK handling; adf435x reports a word only on the next falling LE. Each test works
+within them and says how.

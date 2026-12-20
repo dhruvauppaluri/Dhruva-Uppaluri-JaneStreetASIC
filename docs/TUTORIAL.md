@@ -14,7 +14,11 @@ label:  ENTRY ACTIONS            wait CONDITION      goto NEXT | if COND goto A 
 ```
 
 The entry actions run once, when the state is entered. Then the lane waits for the
-condition and jumps. A Manchester bit is two halves, so a 1 is "low for half a bit, then
+condition and jumps. Three syntax rules that catch people out: `.lane NAME` already
+defines the label `NAME` (so don't also write `NAME:`); every line is one state, so a
+`goto X` on a line of its own is a separate one-tick state; and a state holds only
+one immediate (`cnt=N`, `timer=N`, `ld N` and the special ops share it).
+`python3 -m setl.asm prog.setl -t --ta N` prints every state's exact duration. A Manchester bit is two halves, so a 1 is "low for half a bit, then
 high for half a bit", and the encoder needs:
 
 * two states per bit value: the first half and the second half;

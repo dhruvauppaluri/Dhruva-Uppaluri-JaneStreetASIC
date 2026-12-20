@@ -1,0 +1,26 @@
+# Routed gate-level netlist vs RTL, register by register (yosys equiv_*). Run ./run.sh
+read_liberty -ignore_miss_func @LIB@
+read_verilog -overwrite cells.v
+read_verilog sram_cut.v
+design -save cells
+read_verilog -sv -D SETL_IHP_SRAM -D SETL_CFG_LATCH ../../src/project.v ../../src/setl_core.v ../../src/setl_lane.v ../../src/setl_fifo.v ../../src/setl_host.v ../../src/setl_mem.v ../../src/setl_tape.v ../../src/setl_cfg.v
+hierarchy -top tt_um_dhruvauppaluri_splice
+proc; flatten; proc; memory; opt_clean
+expose -input w:*A_DOUT
+rename tt_um_dhruvauppaluri_splice gold
+design -stash gold
+design -load cells
+read_verilog ../../test/gate_level_netlist.v
+hierarchy -top tt_um_dhruvauppaluri_splice
+proc; flatten; proc; memory; opt_clean
+expose -input w:*A_DOUT
+rename tt_um_dhruvauppaluri_splice gate
+design -stash gate
+design -copy-from gold -as gold gold
+design -copy-from gate -as gate gate
+equiv_make gold gate equiv
+hierarchy -top equiv
+clk2fflogic
+equiv_simple -seq 4
+equiv_induct -seq 4
+equiv_status

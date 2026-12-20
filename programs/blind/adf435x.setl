@@ -1,0 +1,27 @@
+; ADF4350/ADF4351 register programming (3-wire: CLK, DATA, LE), hostless.
+;
+; Lane 0 (2-lane barrel), CTRL[0]=1 (MSB first).  Its bit engine is the SPI
+; shifter: TX, NRZ, CLKOUT, NCO clock, so slot 0 = DATA and slot 1 = CLK
+; (data changes at the falling edge, the ADF latches on the rising edge,
+; mid-bit).  The state graph only frames: slot 2 = LE.
+;
+; Tape (page PBASE): for each 32-bit register word, its 4 bytes MSB first,
+; then a "more" byte (bit 7 set: another word follows).  Datasheet order is
+; R5, R4, R3, R2, R1, R0 (R0 last: it starts the VCO band select).
+;
+; Per word: LE low, 32 clocks (the engine is fed back-to-back, so the clock
+; runs without gaps), wait until the line is drained (last clock low), then
+; an LE pulse of TA+1 ticks latches the word into the selected register.
+;
+; Host: TA = LE high time - 1 (ticks); BE_PER = clocks per bit - 1.
+
+.lane adf435x
+          set 2=0 ptr clr                                  ; LE low, PTR = PBASE:00
+adf_word: cnt=4                                            ; 4 bytes per word
+adf_byte: tape rd in brdy wait pin                         ; next byte; wait for room in the engine
+          ser raw dec                if cnt0 goto adf_drain else adf_byte
+adf_drain: in bend wait pin                                ; last bit out, CLK low again
+          set 2=1 timer=TA wait timer                      ; LE high: latch the word
+          set 2=0 tape rd timer=TA wait timer              ; LE low; fetch the "more" byte
+          if bit goto adf_word else adf_done
+adf_done: event wait never                                 ; all words written

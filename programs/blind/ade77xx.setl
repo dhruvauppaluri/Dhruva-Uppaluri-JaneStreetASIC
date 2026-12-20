@@ -1,0 +1,71 @@
+; ADE77xx (ADE7758) energy-metering IC, emulated: the chip is the SPI *device*.
+;
+; Bus: SPI mode 1 (CPOL 0, CPHA 1), MSB first, CS active low.
+;   ui0 = SCLK, ui1 = DIN (MOSI), ui2 = CS_n; DOUT (MISO) on uio0, tri-stated
+;   (driven only while CS is low).
+; Frame: command byte [W/R | addr(7)], then 1-3 data bytes.  Read: the device
+; shifts the register out on DOUT (changing on SCLK rising edges); write: the
+; device stores the bytes on DIN.
+;
+; The register file lives on the tape and needs no host once loaded:
+;   LBASE page: cmd byte -> offset of that register in the PBASE page
+;               (write commands to read-only registers point at a scratch area)
+;   PBASE page: register contents, big-endian, packed.
+;
+; Lane 0 (bit engine RX, external clock = SCLK falling, data = DIN): takes the
+; command byte, looks the register up, and either streams the next 3 tape bytes
+; to lane 1 (its RX FIFO is linked to lane 1's TX FIFO) or writes the incoming
+; data bytes into the tape.
+; Lane 1 (bit engine TX, external clock = SCLK rising): DOUT.  A dummy byte is
+; loaded at the first SCLK rise of the frame, so it ends exactly at the end of
+; the command byte and the engine takes the first data byte on the 9th rising
+; edge, as CPHA 1 requires.  At CS high it drops whatever is left.
+
+.pin SCLK ui0
+.pin DIN  ui1
+.pin CS   ui2
+
+; ---------------------------------------------------------------- lane 0: DIN
+.lane ade_rx
+r_idle: in CS wait !pin                          ; frame starts
+r_c1:   in brdy if pin goto r_got else r_c2      ; command byte complete?
+r_c2:   in CS if pin goto r_end else r_c1        ; or the frame aborted
+r_got:  des if bit goto r_w else r_r             ; SR <- command; bit 7 = write
+
+r_r:    tape lut                                 ; SR <- offset of the register
+        ptr sr                                   ; PTR <- data page : offset
+        tape rd
+        push                                     ; byte 0 -> lane 1
+        tape rd
+        push                                     ; byte 1
+        tape rd
+        push                                     ; byte 2 (lane 1 drops what is not clocked)
+r_d1:   in CS if pin goto r_end else r_d2        ; drain DIN until CS rises
+r_d2:   in brdy if pin goto r_d3 else r_d1
+r_d3:   des goto r_d1
+
+r_w:    tape lut
+        ptr sr
+r_w1:   in brdy if pin goto r_w3 else r_w2
+r_w2:   in CS if pin goto r_wf else r_w1
+r_w3:   des tape goto r_w1                       ; data byte -> register file
+r_wf:   in brdy if pin goto r_wl else r_end      ; CS rose: a last byte pending?
+r_wl:   des tape goto r_end
+
+r_end:  be off                                   ; realign the receiver's bytes
+        be on goto r_idle
+
+; ---------------------------------------------------------------- lane 1: DOUT
+.lane ade_tx
+t_idle: ld 0xFF set 1=0 in CS wait !pin          ; released; SR = dummy byte
+t_cs:   set 1=1 in SCLK if pin goto t_dum else t_cs2   ; drive DOUT; first SCLK rise?
+t_cs2:  in CS if pin goto t_end else t_cs
+t_dum:  ser raw                                  ; dummy: bits 6..0 on rises 2..8
+t_w1:   in CS if pin goto t_end else t_w2
+t_w2:   in brdy if pin goto t_w3 else t_w1       ; holding register free?
+t_w3:   if txready goto t_ser else t_w1          ; and a byte from lane 0?
+t_ser:  ser pop goto t_w1
+t_end:  be off set 1=0                           ; release DOUT, drop the engine
+t_fl:   if txready goto t_pop else t_on          ; and the unclocked bytes
+t_pop:  pop goto t_fl
+t_on:   be on goto t_idle
