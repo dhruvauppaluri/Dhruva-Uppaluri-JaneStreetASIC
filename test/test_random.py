@@ -7,7 +7,7 @@ and pops, host flags, program rewrites while running, lane stop/restart), and
 compares the RTL against the Python golden model on every output and every
 internal lane register, every cycle.
 
-SETL_SEEDS=N (default 12), SETL_CYCLES=N (default 6000), SETL_SEED0=first seed.
+SETL_SEEDS=N (default 16), SETL_CYCLES=N (default 40000), SETL_SEED0=first seed.
 """
 import os
 import random
