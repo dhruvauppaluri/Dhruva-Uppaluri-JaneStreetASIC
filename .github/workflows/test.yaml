@@ -1,8 +1,45 @@
 name: test
 on: [push, workflow_dispatch]
 jobs:
-  test:
+  # The RTL suites run in parallel: together they take about 9 h of simulation,
+  # more than GitHub's 6 h limit for a single job.
+  rtl:
+    name: rtl (${{ matrix.name }})
     runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # directed tests, the two-tape tests and constrained-random co-simulation
+          - name: directed
+            mem: ""
+            modules: test,test_setl2,test_random
+            set: ""
+          # the protocol library, every test with the golden model in lockstep
+          - name: protocols
+            mem: ""
+            modules: test_protocols
+            set: library
+          # the blind-trial protocols (docs/blind), written by authors who saw only the docs
+          - name: blind
+            mem: ""
+            modules: test_protocols
+            set: blind
+          # the directed tests on the 64-word fallback memory (what the stock-flow GDS contains)
+          - name: small-mem
+            mem: small
+            modules: test
+            set: ""
+          # the protocol library on the IHP SRAM macro models (records and tape)
+          - name: ihp-protocols
+            mem: ihp
+            modules: test_protocols
+            set: library
+          - name: ihp-blind
+            mem: ihp
+            modules: test_protocols
+            set: blind
     steps:
       - name: Checkout repo
         uses: actions/checkout@v6
@@ -13,7 +50,6 @@ jobs:
         shell: bash
         run: sudo apt-get update && sudo apt-get install -y iverilog
 
-      # Set Python up and install cocotb
       - name: Setup python
         uses: actions/setup-python@v6
         with:
@@ -24,32 +60,14 @@ jobs:
         run: pip install -r test/requirements.txt
 
       - name: Run tests
+        env:
+          SPLICE_SET: ${{ matrix.set }}
         run: |
           cd test
           make clean
-          make
+          make SETL_MEM=${{ matrix.mem }} COCOTB_TEST_MODULES=${{ matrix.modules }}
           # make will return success even if the tests fail, so check results.xml for failed tests
           python -m cocotb_tools.check_results results.xml
-          # the same directed tests on the 64-word fallback memory (what the stock-flow GDS contains)
-          make SETL_MEM=small COCOTB_TEST_MODULES=test COCOTB_RESULTS_FILE=results_small.xml
-          python -m cocotb_tools.check_results results_small.xml
-          # the protocol library on the IHP SRAM macro models (records and tape)
-          make SETL_MEM=ihp COCOTB_TEST_MODULES=test_protocols COCOTB_RESULTS_FILE=results_ihp.xml
-          python -m cocotb_tools.check_results results_ihp.xml
-
-      - name: Protocol library on the golden model (fast; the RTL run above includes it in lockstep)
-        run: |
-          python -m pytest -q test/test_protocols_model.py test/test_timing_model.py
-
-      - name: Protocol waveforms judged by sigrok's own decoders
-        run: |
-          sudo apt-get install -y sigrok-cli
-          cd test && python sigrok_judge.py | tee sigrok.md
-
-      - name: Board self-test (dry run on the golden model)
-        run: |
-          PYTHONPATH=tools python3 examples/selftest.py --model | tee selftest.log
-          grep -q '"summary": "5/5 passed"' selftest.log
 
       - name: Test Summary
         uses: test-summary/action@v2.4
@@ -57,12 +75,43 @@ jobs:
           paths: "test/results.xml"
         if: always()
 
-      - name: upload waveform and test results
+      - name: upload test results
         if: success() || failure()
         uses: actions/upload-artifact@v7
         with:
-          name: test-results
+          name: test-results-${{ matrix.name }}
           path: |
-            test/tb.fst
             test/results.xml
             test/output/*
+
+  # golden model, sigrok judging and the board self-test: minutes, not hours
+  model:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v6
+        with:
+          submodules: recursive
+
+      - name: Setup python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+
+      - name: Install Python packages
+        shell: bash
+        run: pip install -r test/requirements.txt
+
+      - name: Protocol library on the golden model (fast; the RTL jobs run it in lockstep)
+        run: |
+          python -m pytest -q test/test_protocols_model.py test/test_timing_model.py
+
+      - name: Protocol waveforms judged by sigrok's own decoders
+        run: |
+          sudo apt-get update && sudo apt-get install -y sigrok-cli
+          cd test && python sigrok_judge.py | tee sigrok.md
+
+      - name: Board self-test (dry run on the golden model)
+        run: |
+          PYTHONPATH=tools python3 examples/selftest.py --model | tee selftest.log
+          grep -q '"summary": "5/5 passed"' selftest.log
