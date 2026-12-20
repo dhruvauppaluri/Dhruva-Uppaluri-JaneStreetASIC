@@ -236,6 +236,7 @@ def onewire_device(b):
     yield b.host.config_tape(1, pbase=1, lbase=0)
     yield b.host.run(0b10)
     yield b.wait(20)
+    t_ow = b.cycle
     m = pd.OneWireMaster(b, 0, U)
     result = {}
 
@@ -256,6 +257,13 @@ def onewire_device(b):
     assert result["sp"] == SCRATCH, result["sp"].hex()
     assert result["other"] == b"\xff"
     assert ROM_A in result["roms"], result["roms"]
+    rom = f"ROM: 0x{int.from_bytes(ROM_A, 'little'):016x}"
+    b.judge("onewire_device", {"OWR": "uio0"}, "onewire_link:owr=OWR,onewire_network",
+            "onewire_network", ["Reset/presence: true", "ROM command: 0x33", rom,
+                                "Reset/presence: true", "ROM command: 0x55", rom,
+                                "Reset/presence: true", "ROM command: 0x55",
+                                "Reset/presence: true", "ROM command: 0xf0", rom],
+            ns_per_cycle=500, t0=t_ow, pattern=r"^onewire_network-1: (.*)$")
     # with a second device on the bus the search finds both
     b.spawn(pd.ow_device(b, 0, U, ROM_B, who="dev2"))
     h = b.spawn((lambda: (yield from m.search()))(), "search2")
@@ -788,6 +796,16 @@ def servo(b):
     highs = [n // 2 for s0, n in pd.Wave(b.la.edges("uo0", t0)).pulses(1)]
     vals = sorted(set(round((h - base - 2) / 4) for h in highs))   # 2-3 decision ticks
     assert vals == [0, 50, 255], (highs, vals)
+    # sigrok's pwm decoder: duty / period between rising edges, as '%f%%'
+    e = b.la.edges("uo0", t0)
+    rises = [c for c, v in e[1:] if v == 1]
+    falls = [c for c, v in e[1:] if v == 0]
+    duty = []
+    for r0, r1 in zip(rises, rises[1:]):
+        f = next(c for c in falls if c > r0)
+        duty.append("%f%%" % float((f - r0) / (r1 - r0) * 100))
+    b.judge("servo", {"PWM": "uo0"}, "pwm:data=PWM", "pwm=duty-cycle", duty[1:], t0=t0,
+            pattern=r"^pwm-1: (.*)$")
 
 
 # ------------------------------------------------------------------ quadrature
@@ -825,6 +843,15 @@ def quadrature(b):
         n += 1 if d == 1 else -1
         st = nx
     assert n == pos, (n, pos)
+    # sigrok's graycode decoder annotates each transition with the count before it
+    st, c, counts = (0, 0), 0, []
+    for t in ts:
+        nx = (A.at(t), B.at(t))
+        counts.append(f"{c}")
+        c += 1 if (order.index(nx) - order.index(st)) % 4 == 1 else -1
+        st = nx
+    b.judge("quadrature", {"A": "uo0", "B": "uo1"}, "graycode:d0=A:d1=B", "graycode=count",
+            counts, ns_per_cycle=1000 / 48, t0=t0, pattern=r"^graycode-1: (.*)$")
 
 
 # ------------------------------------------------------------------ HX711
@@ -1115,6 +1142,10 @@ def midi(b):
     assert [g[1] for g in got] == msg and all(g[3] for g in got), got
     st = yield b.host.status(1)
     assert list((yield b.host.pop(1, st["rx"]))) == msg
+    b.judge("midi", {"TX": "uo0"}, "uart:tx=TX:baudrate=31250,midi", "midi=text-verbose",
+            ["Channel 1: note on (note = 60 'C4', velocity = 100)",
+             "Channel 1: note on (note = 64 'E4', velocity = 100)"],
+            ns_per_cycle=1000 / 48, t0=t0, pattern=r"^midi-1: (.*)$")
 
 
 # ------------------------------------------------------------------ RC-5
@@ -1245,6 +1276,8 @@ def nmea(b):
     for c in body:
         x ^= c
     assert got == b"$" + body + b"*" + f"{x:02X}".encode() + b"\r\n", got
+    b.judge("nmea", {"TX": "uo0"}, f"uart:tx=TX:baudrate={1_000_000_000 // (2 * bit)}",
+            "uart=tx-data", [f"{v:02X}" for v in got], t0=t0)
 
 
 @protocol
@@ -1293,6 +1326,17 @@ def stepper(b):
     st, d = pd.Wave(b.la.edges("uo0", t0)), pd.Wave(b.la.edges("uo1", t0))
     pos = sum(-1 if d.at(s0) else 1 for s0, n in st.pulses(1))
     assert pos == 10 - 5 + 3 and len(st.pulses(1)) == 18, (pos, len(st.pulses(1)))
+    # sigrok's stepper_motor counts DIR low as the negative direction (our DIR
+    # high is reverse: a convention, the standard has none) and annotates a
+    # position when the next step begins, so the last step has no annotation
+    p, pos_steps = 0, []
+    for s0, n in st.pulses(1):
+        p += 1 if d.at(s0) else -1
+        pos_steps.append(f"{p} steps")
+    pos_steps = pos_steps[:-1]
+    b.judge("stepper", {"STEP": "uo0", "DIR": "uo1"}, "stepper_motor:step=STEP:dir=DIR",
+            "stepper_motor=position", pos_steps, ns_per_cycle=1000 / 48, t0=t0,
+            pattern=r"^stepper_motor-1: (.*)$")
 
 
 # ------------------------------------------------------------------ USB Power Delivery
@@ -1490,6 +1534,11 @@ def bridge_uart_i2c(b):
     h = b.spawn(pd.uart_send(lambda v: b.pins.set_ui(0, v), 2 * bit, msg))
     yield b.until(lambda: log, 40000, "the I2C write")
     assert log[0] == ("w", msg), log
+    yield b.wait(400)
+    b.judge("bridge_i2c", {"SCL": "uio0", "SDA": "uio1"}, "i2c:scl=SCL:sda=SDA",
+            "i2c=address-write:data-write", ["Address write: 48", "Data write: 01",
+                                             "Data write: 60", "Data write: A0"],
+            pattern=r"^i2c-1: (.*)$")
 
 
 # ------------------------------------------------------------------ stress: eight at once
@@ -1550,16 +1599,17 @@ def eight_at_once(b):
     wbits = pd.wiegand26(5, 1234)
     wpad = wbits + [0] * 6
     wdata = [sum(wpad[8 * k + i] << (7 - i) for i in range(8)) for k in range(4)]
-    yield b.host.push(3, [26] + wdata[:3])
+    yield b.host.push(3, [26] + wdata[:3])     # a light lane's TX FIFO holds 4
     yield b.host.push(5, [100])
     yield b.host.push(6, [0x03, 0x3F, 0x9A])
     yield b.host.push(7, [20])
+    yield b.wait(300)                          # the lane has popped the length byte by now
+    yield b.host.push(3, wdata[3:])            # so the frame never pauses
     junk = random.Random(8)
     for k in range(6):                          # host traffic while every lane runs
         yield b.host.write_tape(0x100 + 16 * k, bytes(junk.randrange(256) for _ in range(16)))
         yield b.host.status(k & 7)
         yield b.wait(2000)
-    yield b.host.push(3, wdata[3:])
     yield b.host.push(7, [0x80 | 8])
     yield b.wait(60000)
     # ---- decode everything ----
@@ -1586,6 +1636,249 @@ def eight_at_once(b):
         n += 1 if d == 1 else -1
         st_ = nx
     assert n == 20 - 8, n
+    # the same waveform, decoder by decoder, by sigrok (8 clocks a tick)
+    b.judge("eight_uart", {"TX": "uo0"}, f"uart:tx=TX:baudrate={1_000_000_000 // ub}:parity=even",
+            "uart=tx-data", ["31", "32", "33"], t0=t0)
+    # (NEC runs at 8 ticks a unit here, too coarse for sigrok's tolerances; it is
+    # judged at real timing in ir_nec)
+    b.judge("eight_wiegand", {"D0": "uo2", "D1": "uo3"}, "wiegand:d0=D0:d1=D1", "wiegand",
+            ["26 bits " + "".join(map(str, wbits))], ns_per_cycle=2500, t0=t0,
+            pattern=r"^wiegand-1: (.*)$")
+    b.judge("eight_dmx512", {"DMX": "uo4"}, "dmx512:dmx=DMX", "dmx512=data",
+            ["0 / 0x0"] + [f"{v} / {v:#x}" for v in frame[1:N + 1]], ns_per_cycle=125, t0=t0,
+            pattern=r"^dmx512-1: (.*)$")
+
+
+# ------------------------------------------------------------------ catalogue protocols
+# Library programs first tested in the cocotb suite (test/test.py), here again as
+# generator tests so that sigrok's own decoders judge them too.
+
+@protocol
+def ws2812(b):
+    """WS2812 LEDs at real timing (48 MHz, 2-lane barrel): a 0 is a 0.42 us
+    high, a 1 an 0.83 us high, GRB order; two LEDs, a reset, one more frame."""
+    img, s = src("ws2812.setl", 0)
+    yield b.host.load_image(img)
+    A, B = 10, 10                                   # ticks of 41.7 ns
+    yield b.host.config_lane(0, start=s["ws2812"], ta=A - 1, tb=B - 1, msb=True,
+                             outmap=["uo0"], outinit=0)
+    t0 = b.cycle
+    leds = [0x10, 0x80, 0xFF, 0x00, 0x5A, 0xA5]      # G R B, G R B
+    yield b.host.push(0, leds[:4])
+    yield b.host.run(1)
+    yield b.wait(2 * 8 * 30)
+    yield b.host.push(0, leds[4:])
+    yield b.wait(3000 * 2)                           # > 50 us low: reset
+    yield b.host.push(0, [0x01, 0x02, 0x03])
+    yield b.wait(3000 * 2)
+    w = pd.Wave(b.la.edges("uo0", t0))
+    highs = [n for s0, n in w.pulses(1)]
+    bits = [1 if h > 2 * (A + B // 2) else 0 for h in highs]
+    got = [sum(bits[8 * k + i] << (7 - i) for i in range(8)) for k in range(len(bits) // 8)]
+    assert got == leds + [0x01, 0x02, 0x03], (got, sorted(set(highs)))
+    b.judge("ws2812", {"DIN": "uo0"}, "rgb_led_ws281x:din=DIN", "rgb_led_ws281x=rgb",
+            [f"#{r:02x}{g:02x}{bl:02x}" for g, r, bl in zip(got[0::3], got[1::3], got[2::3])],
+            ns_per_cycle=1000 / 48, t0=t0, pattern=r"^rgb_led_ws281x-1: (.*)$")
+
+
+@protocol
+def jtag_idcode(b):
+    """JTAG: the chip is the probe (lane 0: TCK, TMS, TDI out, TDO in); host
+    software turns TAP navigation into FIFO bytes.  Test-Logic-Reset, then a
+    32-bit DR scan reads IDCODE from a testbench TAP."""
+    from setl import jtag
+    img, s = src("jtag.setl", 0)
+    yield b.host.load_image(img)
+    yield b.host.config_lane(0, start=s["jtag"], ta=3, msb=True,
+                             outmap=["uo2", "uo3", "uo4"], outinit=0)
+    states = []
+    b.spawn(pd.jtag_tap(b, "uo2", "uo3", "uo4", 1, 0x4BA00477, log=states), "tap")
+    t0 = b.cycle
+    yield b.host.run(1)
+    seq, first = jtag.read_idcode_sequence()
+    txb = jtag.pack(seq)
+    rx = []
+    for i in range(0, len(txb), 4):
+        yield b.host.push(0, txb[i:i + 4])
+        yield b.wait(4 * 2 * 16 * 4 + 100)
+        st = yield b.host.status(0)
+        rx += list((yield b.host.pop(0, st["rx"])))
+    bits = jtag.unpack(rx, len(seq))
+    idcode = sum(v << i for i, v in enumerate(bits[first:first + 32]))
+    assert idcode == 0x4BA00477, hex(idcode)
+    assert len(states) == len(seq) and states[-1] == "RTI", states
+    b.judge("jtag", {"TCK": "uo2", "TMS": "uo3", "TDI": "uo4", "TDO": "ui1"},
+            "jtag:tck=TCK:tms=TMS:tdi=TDI:tdo=TDO", "jtag",
+            ["TEST-LOGIC-RESET", "RUN-TEST/IDLE", "SELECT-DR-SCAN", "CAPTURE-DR", "SHIFT-DR",
+             "EXIT1-DR", f"DR TDO: {idcode:032b} ({idcode:#x}), 32 bits", "UPDATE-DR",
+             "RUN-TEST/IDLE"], t0=t0,
+            pattern=r"^jtag-1: (.*)$")
+
+
+@protocol
+def modbus_rtu(b):
+    """Modbus RTU at 19200 baud (real timing): a Read Holding Registers request
+    with its CRC-16 appended on chip (the CRC unit, poly 0xA001)."""
+    img, s = src("modbus_tx.setl", 0)
+    yield b.host.load_image(img)
+    bit = 1250                                      # ticks: 2500 clocks = 19200 baud
+    yield b.host.config_lane(0, start=s["modbus_tx"], ta=bit - 1, outmap=["uo0"], ctrl=isa.CTRL_CRC)
+    yield b.host.config_crc(0, poly=0xA001, init=0xFFFF, residue=0)
+    frame = [0x01, 0x03, 0x00, 0x00, 0x00, 0x0A]
+    t0 = b.cycle
+    yield b.host.push(0, frame[:4])
+    yield b.host.run(1)
+    yield b.wait(2 * 10 * bit * 2)
+    yield b.host.push(0, frame[4:])                 # a frame ends when the FIFO runs dry
+    yield b.wait(2 * 10 * bit * 9)
+    got = [g[1] for g in pd.uart_decode(b.la.edges("uo0", t0), 2 * bit)]
+    assert got == frame + [0xC5, 0xCD], [hex(x) for x in got]
+    b.judge("modbus", {"TX": "uo0"}, "uart:tx=TX:baudrate=19200,modbus", "modbus",
+            ["Slave ID: 1", "Function 3: Read Holding Registers", "Start at address 0x0 / 30001",
+             "Read 10 units of data", "CRC correct"],
+            ns_per_cycle=1000 / 48, t0=t0, pattern=r"^modbus-1: (.*)$")
+
+
+@protocol
+def swd_dpidr(b):
+    """SWD: the chip is the probe (lane 0: SWCLK, open-drain SWDIO); line
+    reset, JTAG-to-SWD switch, line reset, then a DPIDR read with its ACK and
+    parity from a testbench debug port."""
+    from setl import swd
+    img, s = src("swd.setl", 0)
+    yield b.host.load_image(img)
+    yield b.host.config_lane(0, start=s["swd"], ta=3, msb=True,
+                             outmap=["uo2", ("uio1", "od")], outinit=0b0010)
+    log, errors = [], []
+    b.spawn(pd.swd_target(b, "uo2", 1, 0x2BA01477, log, errors), "dp")
+    t0 = b.cycle
+    yield b.host.run(1)
+    cyc = swd.line_reset() + swd.drive(swd.JTAG_TO_SWD) + swd.line_reset() + swd.drive([0, 0])
+    rd, ack_at = swd.read_sequence(0, 0)
+    ack_at += len(cyc)
+    cyc += rd + swd.drive([0, 0])
+    txb = swd.pack(cyc)
+    rx = []
+    for i in range(0, len(txb), 4):
+        yield b.host.push(0, txb[i:i + 4])
+        yield b.wait(4 * 4 * 16 * 2 + 150)
+        st = yield b.host.status(0)
+        rx += list((yield b.host.pop(0, st["rx"])))
+    bits = swd.unpack(rx, len(cyc))
+    ack, data, parity = swd.parse_read(bits, ack_at)
+    assert not errors, errors
+    assert ack == 0b001 and data == 0x2BA01477, (ack, hex(data))
+    assert parity == bin(data).count("1") & 1
+    b.judge("swd", {"SWCLK": "uo2", "SWDIO": "uio1"}, "swd:swclk=SWCLK:swdio=SWDIO", "swd",
+            ["LINERESET", "JTAG->SWD", "LINERESET", "IDCODE", "OK", f"{data:#x}"], t0=t0,
+            pattern=r"^swd-1: (.*)$")
+
+
+@protocol
+def usb_low_speed(b):
+    """USB low speed at exactly 1.5 Mb/s (48 MHz, 2 lanes, 16 ticks a bit):
+    lane 0 sends DATA0 with a SETUP payload, an ACK and DATA1, with SYNC, NRZI,
+    bit stuffing, CRC-16 and EOP made on chip; lane 1 receives them on chip
+    (clock recovery) and checks the CRC."""
+    tx, txs = src("usb_ls_tx_48mhz.setl", 0)
+    rx, rxs = src("usb_ls_rx.setl", 256)
+    yield b.host.load_image({**tx, **rx})
+    usb = 6 << 4
+    yield b.host.config_lane(0, start=txs["usb_ls_tx"], ta=16 - 7, tb=16 - 6,
+                             outmap=["uo0", "uo1"], outinit=0b0010, ctrl=isa.CTRL_CRC | usb)
+    yield b.host.config_lane(1, start=rxs["usb_ls_rx"], ta=16 - 5, tb=6,
+                             ctrl=isa.CTRL_CRC | isa.CTRL_CRC_IN | usb)
+    yield b.host.config_crc(0, poly=0xA001, init=0xFFFF)
+    yield b.host.config_crc(1, poly=0xA001, init=0xFFFF, residue=0xB001)
+    t0 = b.cycle
+    yield b.host.run(0b11)
+    PID = lambda p: p | ((~p & 0xF) << 4)
+    data = [0x80, 0x06, 0x00, 0x01, 0xFF, 0xFF, 0x40, 0x00]
+    for pid, payload, hs in ((PID(0x3), data, False), (PID(0x2), [], True), (PID(0xB), [0x5A], False)):
+        yield b.host.write_reg(isa.G_HFLAG, 1 if hs else 0)
+        yield b.host.push(0, [pid] + payload)       # the whole packet fits in the FIFO
+        yield b.wait(32 * (8 * (len(payload) + 4) + 20))
+        expect = [pid] + payload
+        if not hs:
+            crc = pd.usb_crc16(payload)
+            expect += [crc & 0xFF, crc >> 8]
+        st = yield b.host.status(1)
+        got = list((yield b.host.pop(1, st["rx"])))
+        assert got == [0x80] + expect, ([hex(x) for x in got], [hex(x) for x in expect])
+        assert (yield b.host.status(1))["event"] == 0, "on-chip receiver: CRC error"
+    b.judge("usb_ls", {"DP": "uo0", "DM": "uo1"},
+            "usb_signalling:dp=DP:dm=DM:signalling=low-speed,usb_packet", "usb_packet",
+            # a wrong CRC would read "CRC16 ERROR"
+            ["PID: DATA0"] + [f"Databyte: {v:02X}" for v in data] +
+            [f"CRC16: 0x{pd.usb_crc16(data):04X}", "PID: ACK", "PID: DATA1", "Databyte: 5A",
+             f"CRC16: 0x{pd.usb_crc16([0x5A]):04X}"],
+            ns_per_cycle=1000 / 48, t0=t0, pattern=r"^usb_packet-1: (.*)$")
+
+
+@protocol
+def spi_modes(b):
+    """The SPI controller in all four modes against a testbench target: three
+    bytes out, three in, CS held for the whole transfer."""
+    img, s = src("spi_ctrl.setl", 0)
+    yield b.host.load_image(img)
+    for mode in range(4):
+        cpol, cpha = mode >> 1, mode & 1
+        received, frames, stop = [], [0], [False]
+        yield b.host.run(0)
+        yield b.host.config_lane(0, start=s["spi_cpha1" if cpha else "spi_cpha0"], ta=3, msb=True,
+                                 outmap=[("uo2", "pp", bool(cpol)), "uo3", "uo4"], outinit=0b1100)
+        h = b.spawn(pd.spi_target(b, "uo2", "uo3", "uo4", 1, cpol, cpha,
+                                  [0xC3 ^ mode, 0x5A, 0x81], received, frames, stop), f"tgt{mode}")
+        yield b.wait(20)
+        t0 = b.cycle
+        yield b.host.push(0, [0x9E, 0x01 + mode, 0xF0])
+        yield b.host.run(1)
+        yield b.wait(2 * 4 * 2 * 8 * 3 + 400)
+        assert received == [0x9E, 0x01 + mode, 0xF0] and frames[0] == 1, (mode, received, frames)
+        assert list((yield b.host.pop(0, 3))) == [0xC3 ^ mode, 0x5A, 0x81], mode
+        stop[0] = True
+        yield b.until(b.done(h), 100, "the target to stop")
+        b.judge(f"spi_mode{mode}", {"CLK": "uo2", "MOSI": "uo3", "CS": "uo4", "MISO": "ui1"},
+                f"spi:clk=CLK:mosi=MOSI:miso=MISO:cs=CS:cpol={cpol}:cpha={cpha}",
+                "spi=mosi-data:miso-data",
+                [f"{0xC3 ^ mode:02X}", "9E", "5A", f"{0x01 + mode:02X}", "81", "F0"], t0=t0,  # MISO, MOSI
+                pattern=r"^spi-1: (.*)$")
+
+
+@protocol
+def i2c_eeprom(b):
+    """The I2C controller and a testbench 24xx EEPROM: a page write of two
+    bytes, setting the address pointer, a sequential read of three, and a
+    wrong address that must be NACKed (a host event)."""
+    img, s = src("i2c_ctrl.setl", 0)
+    yield b.host.load_image(img)
+    mem, log = bytearray(256), []
+    mem[0x12] = 0x42
+    b.spawn(pd.eeprom24_device(b, 0, 1, 0x50, mem, log), "eeprom")
+    yield b.host.config_lane(0, start=s["i2c"], ta=15, tb=7, msb=True,
+                             outmap=[("uio0", "od"), ("uio1", "od")], match=0x01, mask=0x01)
+    t0 = b.cycle
+    yield b.host.run(1)
+    yield b.host.push(0, [0x50 << 1, 0x10, 0xDE, 0xAD])
+    yield b.wait(3000)
+    assert bytes(mem[0x10:0x12]) == b"\xde\xad", log
+    yield b.host.push(0, [0x50 << 1, 0x10])
+    yield b.wait(2500)
+    yield b.host.push(0, [(0x50 << 1) | 1, 0, 0, 0])
+    yield b.wait(4000)
+    assert list((yield b.host.pop(0, 3))) == [0xDE, 0xAD, 0x42], log
+    assert (yield b.host.status(0))["event"] == 0
+    yield b.host.push(0, [0x33 << 1, 0x00])
+    yield b.wait(2000)
+    assert (yield b.host.status(0))["event"] == 1, "a NACKed address must raise an event"
+    b.judge("i2c_eeprom", {"SCL": "uio0", "SDA": "uio1"}, "i2c:scl=SCL:sda=SDA,eeprom24xx",
+            "eeprom24xx", ["Page write (addr=10, 2 bytes): DE AD", "R/W bit: read",
+                           "Warning: No reply from slave!"], t0=t0, pattern=r"^eeprom24xx-1: (.*)$")
+    # sigrok's eeprom24xx decoder annotates no read that follows a separate
+    # pointer write, so the read data is judged by the plain I2C decoder
+    b.judge("i2c_eeprom_read", {"SCL": "uio0", "SDA": "uio1"}, "i2c:scl=SCL:sda=SDA",
+            "i2c=address-read:data-read", ["Address read: 50", "Data read: DE", "Data read: AD",
+                                           "Data read: 42"], t0=t0, pattern=r"^i2c-1: (.*)$")
 
 
 # ------------------------------------------------------------------ the blind trial
@@ -1596,7 +1889,11 @@ def _load_blind():
     import glob
     import importlib
     import os
+    only = os.environ.get("SPLICE_BLIND_ONLY")       # e.g. while new authors are writing
     for f in sorted(glob.glob(os.path.join(os.path.dirname(__file__), "blind_*.py"))):
+        name = os.path.basename(f)[6:-3]
+        if only is not None and name not in only.split(","):
+            continue
         mod = importlib.import_module(os.path.basename(f)[:-3])
         for n, fn in mod.TESTS.items():
             TESTS["blind_" + n] = fn

@@ -305,6 +305,14 @@ def main(argv=None):
     ap.add_argument("--vrom-name", default="setl_rom")
     ap.add_argument("--vsyms", help="write symbols as Verilog localparams")
     ap.add_argument("-l", "--list", action="store_true")
+    ap.add_argument("-t", "--timing", action="store_true",
+                    help="print every state's exact duration (setl.timing)")
+    ap.add_argument("--ta", type=int, help="the lane's TA, for timer=TA states")
+    ap.add_argument("--tb", type=int, help="the lane's TB")
+    ap.add_argument("--lanes", type=int, default=2, choices=(2, 4, 8), help="barrel width")
+    ap.add_argument("--div", type=int, default=0, help="the lane's DIV")
+    ap.add_argument("--mhz", type=float, default=48.0, help="clock, for times (default 48)")
+    ap.add_argument("--path", help="comma-separated states: print their total duration")
     a = ap.parse_args(argv)
     try:
         image, syms, lst = assemble(open(a.src).read())
@@ -314,6 +322,16 @@ def main(argv=None):
     if a.list:
         print(lst)
         print("symbols:", syms)
+    if a.timing or a.path:
+        from . import timing
+        if a.timing:
+            print(timing.annotate(image, syms, a.ta, a.tb, a.lanes, a.div, a.mhz))
+        if a.path:
+            path = a.path.split(",")
+            n = timing.path_ticks(image, syms, path, a.ta, a.tb)
+            clk = n * timing.tick_clocks(a.lanes, a.div)
+            print(f"path {' -> '.join(path)}: {n} ticks = {clk} clocks = "
+                  f"{timing._fmt_time(clk / a.mhz)} at {a.mhz:g} MHz")
     if a.out:
         json.dump({"image": {str(k): f"{v:016x}" for k, v in image.items()}, "symbols": syms},
                   open(a.out, "w"), indent=1)

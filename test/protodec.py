@@ -311,7 +311,7 @@ class OneWireMaster:
         o.drive(1)
         yield 70 * U
         present = o.level() == 0
-        yield 410 * U
+        yield 420 * U            # recovery: at least 480 us after the release (spec), with margin
         return present
 
     def bit(self, v):
@@ -1342,3 +1342,224 @@ def qi_decode(edges, half):
         out.append(v)
         k += 11
     return pre, out, ok
+
+
+# ------------------------------------------------------------------ JTAG TAP
+JTAG_NEXT = {   # state: (next if TMS=0, next if TMS=1)  (IEEE 1149.1)
+    "TLR": ("RTI", "TLR"), "RTI": ("RTI", "SDR"), "SDR": ("CDR", "SIR"),
+    "CDR": ("SHDR", "E1DR"), "SHDR": ("SHDR", "E1DR"), "E1DR": ("PDR", "UDR"),
+    "PDR": ("PDR", "E2DR"), "E2DR": ("SHDR", "UDR"), "UDR": ("RTI", "SDR"),
+    "SIR": ("CIR", "TLR"), "CIR": ("SHIR", "E1IR"), "SHIR": ("SHIR", "E1IR"),
+    "E1IR": ("PIR", "UIR"), "PIR": ("PIR", "E2IR"), "E2IR": ("SHIR", "UIR"),
+    "UIR": ("RTI", "SDR"),
+}
+
+
+def jtag_tap(b, tck, tms, tdi, tdo_ui, idcode, ir_len=4, log=None, who="tap"):
+    """A JTAG TAP (written from IEEE 1149.1, independently of the program): TCK,
+    TMS, TDI are chip outputs (pin names), TDO is ui[tdo_ui].  IDCODE (32 bits)
+    is the data register after Test-Logic-Reset or with IR = 0b0001 (any other
+    IR: BYPASS).  Samples on rising TCK, updates TDO on falling TCK."""
+    P = b.pins
+    st, ir, ir_sh, dr = "TLR", 0b0001, 0, 0
+    nbits = 0
+    while True:
+        yield lambda: P.line(tck) == 0
+        yield lambda: P.line(tck) == 1
+        m, d = P.line(tms), P.line(tdi)
+        if st == "SHDR":
+            dr = (dr >> 1) | (d << (nbits - 1))
+        elif st == "SHIR":
+            ir_sh = (ir_sh >> 1) | (d << (ir_len - 1))
+        nxt = JTAG_NEXT[st][m]
+        if nxt == "TLR":
+            ir = 0b0001
+        if nxt == "CDR":
+            nbits, dr = (32, idcode) if ir == 0b0001 else (1, 0)
+        if nxt == "CIR":
+            ir_sh = 0b0001                            # capture value: ...01
+        if nxt == "UIR":
+            ir = ir_sh
+        st = nxt
+        if log is not None:
+            log.append(st)
+        yield lambda: P.line(tck) == 0
+        if st == "SHDR":
+            P.set_ui(tdo_ui, dr & 1)
+        elif st == "SHIR":
+            P.set_ui(tdo_ui, ir_sh & 1)
+
+
+# ------------------------------------------------------------------ SWD target
+def swd_target(b, swclk, dio, dpidr, log, errors, who="swd"):
+    """A minimal SWD debug port on open-drain uio[dio] (SWCLK is the pin name
+    `swclk`): JTAG-to-SWD switch, line reset, request with parity/stop/park
+    checks, turnaround, ACK OK, and for a DP read of address 0 the 32-bit
+    DPIDR and its parity.  Samples on rising SWCLK, drives right after it."""
+    P = b.pins
+    D = f"uio{dio}"
+    mode, last16, ones, zeros = "jtag", 0, 0, 0
+    wait_turn, out, turn, req = False, [], 0, []
+    while True:
+        yield lambda: P.line(swclk) == 0
+        yield lambda: P.line(swclk) == 1
+        bit = P.line(D)
+        if wait_turn:                                  # turnaround: nobody drives
+            wait_turn = False
+            if out:
+                P.drive(dio, out.pop(0), who)
+            continue
+        if out:                                        # we are driving
+            P.drive(dio, out.pop(0), who)
+            if not out:
+                turn = 1
+            continue
+        if turn:                                       # turnaround back to the host
+            P.drive(dio, 1, who)
+            turn = 0
+            continue
+        ones = ones + 1 if bit else 0
+        zeros = 0 if bit else zeros + 1
+        last16 = ((last16 >> 1) | (bit << 15)) & 0xFFFF
+        if mode == "jtag":
+            if last16 == 0xE79E:
+                mode = "wait_reset"
+                log.append("switched to SWD")
+        elif ones >= 50:
+            mode = "reset"
+        elif mode == "reset":
+            if zeros >= 2:
+                mode = "idle"
+        elif mode == "idle":
+            if bit:
+                mode, req = "req", [1]
+        elif mode == "req":
+            req.append(bit)
+            if len(req) == 8:
+                start, apndp, rnw, a2, a3, par, stop, park = req
+                if par != (apndp + rnw + a2 + a3) & 1 or stop or not park:
+                    errors.append(f"bad request {req}")
+                    mode = "idle"
+                    continue
+                log.append(("req", apndp, rnw, a2 | a3 << 1))
+                data = dpidr if (not apndp and rnw and not (a2 or a3)) else 0
+                bits = [(data >> i) & 1 for i in range(32)]
+                out = [1, 0, 0] + (bits + [sum(bits) & 1] if rnw else [])
+                wait_turn = True
+                P.drive(dio, 1, who)
+                mode = "idle"
+
+
+# ------------------------------------------------------------------ SPI target
+def spi_target(b, sck, mosi, cs, miso_ui, cpol, cpha, responses, received, frames, stop=None):
+    """An SPI target (any mode) on chip outputs sck/mosi/cs (pin names) that
+    answers on ui[miso_ui]: MSB first, `responses` one byte per byte received.
+    Received bytes go to `received`; every CS assertion counts in frames[0].
+    Ends when stop[0] is set while CS is high."""
+    P = b.pins
+    lead = (lambda: P.line(sck) != cpol)           # leading edge: away from idle
+    trail = (lambda: P.line(sck) == cpol)
+    resp = list(responses)
+    stop = stop or [False]
+    while True:
+        yield lambda: P.line(cs) == 1
+        yield lambda: P.line(cs) == 0 or stop[0]
+        if stop[0]:
+            return
+        frames[0] += 1
+        while P.line(cs) == 0:
+            out = resp.pop(0) if resp else 0xFF
+            v = 0
+            for i in range(8):
+                bit = (out >> (7 - i)) & 1
+                if cpha == 0:
+                    P.set_ui(miso_ui, bit)              # valid before the leading edge
+                    yield lambda: lead() or P.line(cs) == 1
+                    if P.line(cs) == 1:
+                        break
+                    v = (v << 1) | P.line(mosi)
+                    yield lambda: trail() or P.line(cs) == 1
+                else:
+                    yield lambda: lead() or P.line(cs) == 1
+                    if P.line(cs) == 1:
+                        break
+                    P.set_ui(miso_ui, bit)              # change on leading, sample on trailing
+                    yield lambda: trail() or P.line(cs) == 1
+                    v = (v << 1) | P.line(mosi)
+            else:
+                received.append(v)
+                continue
+            break
+
+
+# ------------------------------------------------------------------ 24xx I2C EEPROM
+def eeprom24_device(b, scl, sda, addr, mem, log, who="ee"):
+    """A 24xx-style I2C EEPROM on uio[scl]/uio[sda] with an 8-bit word address:
+    a write sets the address pointer from its first byte and stores the rest
+    (auto-increment); a read returns mem[ptr++] until the controller NACKs.
+    Transactions go to `log` as ('w', [bytes]) / ('r', [bytes])."""
+    P = b.pins
+    S, D = f"uio{scl}", f"uio{sda}"
+    hi = lambda n: (lambda: P.line(n) == 1)
+    lo = lambda n: (lambda: P.line(n) == 0)
+    ptr = 0
+
+    def ack():
+        P.drive(sda, 0, who)
+        yield hi(S)
+        yield lo(S)
+        P.drive(sda, 1, who)
+
+    while True:
+        yield lambda: P.line(S) == 1 and P.line(D) == 1
+        yield lambda: P.line(S) == 0 or P.line(D) == 0
+        if P.line(S) == 0:
+            continue                                   # not a START
+        yield lo(S)
+        a = 0
+        for _ in range(8):
+            yield hi(S)
+            a = (a << 1) | P.line(D)
+            yield lo(S)
+        if a >> 1 != addr:
+            continue                                   # not us: no ACK
+        yield from ack()
+        if not a & 1:
+            got = []
+            while True:
+                yield hi(S)
+                first = P.line(D)
+                while P.line(S) == 1 and P.line(D) == first:
+                    yield 1
+                if P.line(S) == 1:                     # SDA moved while SCL high: STOP
+                    break
+                v = first
+                for _ in range(7):
+                    yield hi(S)
+                    v = (v << 1) | P.line(D)
+                    yield lo(S)
+                got.append(v)
+                yield from ack()
+            if got:
+                ptr = got[0]
+                for v in got[1:]:
+                    mem[ptr] = v
+                    ptr = (ptr + 1) & 0xFF
+            log.append(("w", got))
+        else:
+            out = []
+            while True:
+                v = mem[ptr]
+                ptr = (ptr + 1) & 0xFF
+                out.append(v)
+                for i in range(7, -1, -1):
+                    P.drive(sda, (v >> i) & 1, who)
+                    yield hi(S)
+                    yield lo(S)
+                P.drive(sda, 1, who)
+                yield hi(S)
+                nack = P.line(D)
+                yield lo(S)
+                if nack:
+                    break
+            log.append(("r", out))
