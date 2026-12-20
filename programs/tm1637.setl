@@ -1,0 +1,18 @@
+; TM1637 LED display driver (2 wires, LSB first): each transaction is every
+; byte queued in the TX FIFO (a command, then its data), framed by START and
+; STOP; the chip's ACK clock follows each byte.  slot 0 = CLK, slot 1 = DIO
+; (both open-drain).  CLK high for TA + 1 ticks, low for 2 (TB + 1).
+.lane tm1637
+t_idle:  set 0=1 1=1 wait txready                        goto t_st
+t_st:    set 1=0 timer=TA wait timer                     ; START
+t_ld:    pop cnt=8
+t_lo:    set 0=0 timer=TB wait timer
+t_d:     out 1 timer=TB wait timer
+t_hi:    set 0=1 shift dec timer=TA wait timer           if cnt0 goto t_a else t_lo
+t_a:     set 0=0 timer=TB wait timer                     ; the ACK clock
+t_a1:    set 1=1 timer=TB wait timer
+t_a2:    set 0=1 timer=TA wait timer                     if txready goto t_ld else t_sp
+t_sp:    set 0=0 timer=TB wait timer                     ; STOP
+t_sp1:   set 1=0 timer=TB wait timer
+t_sp2:   set 0=1 timer=TA wait timer
+t_sp3:   set 1=1 timer=TA wait timer                     goto t_idle

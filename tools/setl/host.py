@@ -316,3 +316,17 @@ def pd_message(header, objects=()):
     for v in raw:
         nib += [v & 15, v >> 4]
     return bytes([len(nib)] + nib), raw
+
+
+PD_K_CODES = {0x18: 0x41, 0x11: 0x42, 0x07: 0x47, 0x19: 0x49, 0x06: 0x46, 0x0D: 0xC0}
+
+
+def pd_rx_table():
+    """The LBASE page of pd_rx.setl: SR (a 5-bit symbol in bits 7..3) -> the
+    nibble, a K-code value, 0xC0 for EOP or 0xFF."""
+    dec = {c: n for n, c in enumerate(PD_4B5B)}
+    t = bytearray(256)
+    for x in range(256):
+        s = x >> 3
+        t[x] = dec.get(s, PD_K_CODES.get(s, 0xFF))
+    return bytes(t)

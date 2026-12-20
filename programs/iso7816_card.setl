@@ -1,0 +1,28 @@
+; ISO 7816-3 smart card that answers reset from the tape, with no host: when
+; RST rises it waits TB + 1 ticks (400 to 40000 CLK cycles) and sends the ATR
+; at PBASE:00 = [n, bytes...]: per character a start bit, 8 bits LSB first
+; (direct convention), even parity (the CRC unit as a 1-bit LFSR: CTRL = CRC,
+; POLY = 1, INIT = 0) and 2 guard etus; one etu = TA + 1 ticks (372 cycles of
+; the reader's CLK; the card times itself from the lane clock).  Then it waits
+; for the next reset.  I/O = open-drain uio pin (slot 0).
+.pin rst ui0
+.lane iso7816_card
+c_lo:    set 0=1 in rst wait !pin                        goto c_hi
+c_hi:    in rst wait pin                                 goto c_dly
+c_dly:   timer=TB wait timer
+c_p:     ptr clr
+c_n:     tape rd
+c_n2:    cnt sr
+k_ch:    tape rd dec
+k_st:    set 0=0 crc clr timer=TA wait timer
+k_b0:    out 0 shift timer=TA wait timer
+k_b1:    out 0 shift timer=TA wait timer
+k_b2:    out 0 shift timer=TA wait timer
+k_b3:    out 0 shift timer=TA wait timer
+k_b4:    out 0 shift timer=TA wait timer
+k_b5:    out 0 shift timer=TA wait timer
+k_b6:    out 0 shift timer=TA wait timer
+k_b7:    out 0 shift timer=TA wait timer
+k_p:     crc lo out 0 timer=TA wait timer                ; even parity
+k_g:     set 0=1 timer=TA wait timer
+k_g2:    timer=TA wait timer                             if cnt0 goto c_lo else k_ch

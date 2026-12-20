@@ -1286,3 +1286,164 @@ def usb_pd(b):
     nib = syms[4:-1]
     data = bytes(nib[2 * i] | (nib[2 * i + 1] << 4) for i in range(len(nib) // 2))
     assert data == raw and zlib.crc32(data[:-4]).to_bytes(4, "little") == data[-4:], data.hex()
+
+
+@protocol
+def usb_pd_rx(b):
+    """USB PD both ways on chip: pd_tx.setl (lane 0) sends a Source_Capabilities
+    message, pd_rx.setl (lane 1, reading the CC pin) decodes BMC, finds SOP,
+    decodes the 4b5b symbols and ends at EOP; the host rebuilds the message
+    from the nibbles and checks the CRC-32."""
+    import zlib
+    from setl.host import pd_symbol_table, pd_message, pd_rx_table
+    tx, txs = src("pd_tx.setl", 0)
+    rx, rxs = src("pd_rx.setl", 64, **{".pin cc ui0": ".pin cc uo0"})
+    yield b.host.load_image({**tx, **rx})
+    hdr = (2 << 12) | (1 << 9) | (2 << 6) | (1 << 8) | 0x01     # 2 objects, Source_Capabilities
+    pdo = [(1 << 26) | (100 << 10) | 300, (2 << 30) | (220 << 20) | (100 << 10) | 100]
+    tape, raw = pd_message(hdr, pdo)
+    yield b.host.write_tape(0x100, tape)
+    yield b.host.write_tape(0x000, pd_symbol_table())
+    yield b.host.write_tape(0x200, pd_rx_table())
+    half = 40
+    yield b.host.config_lane(0, start=txs["idle"], ta=half - 1, outmap=["uo0"], outinit=0,
+                             match=0x01, mask=0xFF)
+    yield b.host.config_tape(0, pbase=1, lbase=0)
+    yield b.host.config_lane(1, start=rxs["pd_rx"], tb=round(1.5 * half) - 1, match=0xC0, mask=0xF8)
+    yield b.host.config_tape(1, lbase=2)
+    yield b.host.run(0b11)
+    yield b.host.write_reg(isa.G_HFLAG, 1)
+    got = []
+    end = b.cycle + (64 + 20 + 5 * len(raw) * 2 + 20) * 4 * half
+    while b.cycle < end:
+        st = yield b.host.status(1)
+        if st["rx"]:
+            got += list((yield b.host.pop(1, st["rx"])))
+        else:
+            yield b.wait(400)
+    yield b.host.write_reg(isa.G_HFLAG, 0)
+    st = yield b.host.status(1)
+    got += list((yield b.host.pop(1, st["rx"])))
+    assert got[:3] == [0x41, 0x41, 0x42] and got[-1] == 0xC0, [hex(x) for x in got]
+    nib = got[3:-1]
+    data = bytes(nib[2 * i] | (nib[2 * i + 1] << 4) for i in range(len(nib) // 2))
+    assert data == raw and zlib.crc32(data[:-4]).to_bytes(4, "little") == data[-4:], data.hex()
+    assert st["event"] == 1
+
+
+# ------------------------------------------------------------------ ISO 7816
+@protocol
+def smart_card(b):
+    """An ISO 7816 smart card served from the tape (lane 1): a testbench reader
+    asserts RST twice and receives the ATR both times, 8E2 with even parity."""
+    img, s = src("iso7816_card.setl", 0)
+    yield b.host.load_image(img)
+    atr = bytes([0x3B, 0x8F, 0x80, 0x01, 0x80, 0x4F, 0x0C, 0xA0, 0x00])
+    yield b.host.write_tape(0x100, bytes([len(atr)]) + atr)
+    etu = 24
+    yield b.host.config_lane(1, start=s["c_lo"], ta=etu - 1, tb=200, outmap=[("uio0", "od")],
+                             ctrl=isa.CTRL_CRC)
+    yield b.host.config_crc(1, poly=1, init=0)
+    yield b.host.config_tape(1, pbase=1)
+    yield b.host.run(0b10)
+    for _ in range(2):
+        b.pins.set_ui(0, 0)
+        yield b.wait(400)
+        t0 = b.cycle
+        b.pins.set_ui(0, 1)
+        yield b.wait(400 + len(atr) * 12 * etu * 2 + 200)
+        got = pd.uart_decode(b.la.edges("uio0", t0), 2 * etu, par="even", stops=2)
+        assert [g[1] for g in got] == list(atr) and all(g[2] and g[3] for g in got), got
+
+
+# ------------------------------------------------------------------ shift registers
+@protocol
+def shift_registers(b):
+    """74HC595 output chain (lane 0) and 74HC165 input chain (lane 1), each
+    against a model of two chips."""
+    o, os_ = src("sr595.setl", 0)
+    i, is_ = src("sr165.setl", 16, **{".pin q7 ui0": ".pin q7 ui0"})
+    yield b.host.load_image({**o, **i})
+    yield b.host.config_lane(0, start=os_["sr595"], ta=3, msb=True, outmap=["uo0", "uo1", "uo2"],
+                             outinit=0)
+    yield b.host.config_lane(1, start=is_["sr165"], ta=3, msb=True, outmap=["uo3", "uo4"],
+                             outinit=0b01)
+    log = []
+    b.spawn(pd.hc595_chain(b, "uo0", "uo1", "uo2", 2, log))
+    ins = [0xA5, 0x3C]
+    b.spawn(pd.hc165_chain(b, "uo3", "uo4", 0, ins))
+    yield b.host.run(0b11)
+    yield b.host.push(0, [0x81, 0x7E])                 # far register first
+    yield b.wait(2 * 8 * 8 * 2 + 200)
+    yield b.host.push(0, [0x00, 0xFF])
+    yield b.wait(2 * 8 * 8 * 2 + 200)
+    assert log == [[0x7E, 0x81], [0xFF, 0x00]], log
+    yield b.host.push(1, [2])
+    yield b.wait(2 * 8 * 8 * 2 + 300)
+    st = yield b.host.status(1)
+    assert list((yield b.host.pop(1, st["rx"]))) == ins
+
+
+# ------------------------------------------------------------------ TM1637
+@protocol
+def tm1637(b):
+    """TM1637 LED driver: the three transactions that show "12:34" (data
+    command, address command with four digits, display control) against a
+    chip model that ACKs every byte."""
+    img, s = src("tm1637.setl", 0)
+    yield b.host.load_image(img)
+    yield b.host.config_lane(0, start=s["tm1637"], ta=5, tb=2, outmap=[("uio0", "od"), ("uio1", "od")])
+    log = []
+    b.spawn(pd.tm1637_chip(b, 0, 1, log))
+    yield b.host.run(1)
+    frames = [[0x40], [0xC0, 0x06, 0xDB, 0xCF, 0x66], [0x8F]]
+    for f in frames:
+        yield b.host.push(0, f)                         # one transaction (8-deep FIFO)
+        yield b.wait(len(f) * 9 * 12 * 2 + 300)
+    assert log == frames, log
+
+
+# ------------------------------------------------------------------ Qi
+@protocol
+def qi(b):
+    """Qi (WPC) power-receiver packet: a Control Error packet (header 0x03,
+    one byte, checksum) after the preamble, bi-phase coded with odd parity
+    made on chip."""
+    img, s = src("qi_tx.setl", 0)
+    yield b.host.load_image(img)
+    half = 24
+    yield b.host.config_lane(0, start=s["q_idle"], ta=half - 1, outmap=["uo0"], outinit=0,
+                             ctrl=isa.CTRL_CRC)
+    yield b.host.config_crc(0, poly=1, init=1)
+    t0 = b.cycle
+    yield b.host.run(1)
+    pkt = [0x03, 0xF6]
+    pkt.append(pkt[0] ^ pkt[1])
+    yield b.host.push(0, pkt)
+    yield b.wait((20 + 11 * len(pkt) + 4) * 2 * half * 2)
+    pre, got, ok = pd.qi_decode(b.la.edges("uo0", t0), 2 * half)
+    assert pre >= 11 and got == pkt and ok, (pre, got, ok)
+
+
+# ------------------------------------------------------------------ a bridge
+@protocol
+def bridge_uart_i2c(b):
+    """A protocol bridge with no host in the data path: UART bytes received by
+    lane 1 flow through a lane link into the I2C controller on lane 0, which
+    writes them to an I2C device."""
+    rx, rxs = src("uart_rx.setl", 64)
+    ic, ics = src("i2c_ctrl.setl", 0)
+    yield b.host.load_image({**rx, **ic})
+    bit = 8
+    yield b.host.config_lane(1, start=rxs["uart_rx"], ta=bit - 1, tb=round(1.5 * bit) - 2)
+    yield b.host.config_lane(0, start=ics["i2c"], ta=29, tb=14, msb=True,
+                             outmap=[("uio0", "od"), ("uio1", "od")], match=0x01, mask=0x01)
+    yield b.host.link(0, 1)
+    log = []
+    b.spawn(pd.smbus_device(b, 0, 1, 0x48, [], log), "dev")
+    b.pins.set_ui(0, 1)
+    yield b.host.run(0b11)
+    msg = [0x48 << 1, 0x01, 0x60, 0xA0]               # write two config bytes to 0x48
+    h = b.spawn(pd.uart_send(lambda v: b.pins.set_ui(0, v), 2 * bit, msg))
+    yield b.until(lambda: log, 40000, "the I2C write")
+    assert log[0] == ("w", msg), log

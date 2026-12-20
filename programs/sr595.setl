@@ -1,0 +1,13 @@
+; 74HC595 shift-register chain (outputs): every TX FIFO byte is shifted out MSB
+; first (SER = slot 0 set while SRCLK = slot 1 is low, clocked on its rise);
+; when the FIFO runs dry RCLK (slot 2) pulses and the outputs update.  Push the
+; byte for the farthest register first.  Half a clock = TA + 1 ticks.
+; MSB-first lane.
+.lane sr595
+h_idle:  set 1=0 2=0 wait txready                        goto h_ld
+h_ld:    pop cnt=8
+h_b:     set 1=0 out 0 timer=TA wait timer
+h_c:     set 1=1 shift dec timer=TA wait timer           if cnt0 goto h_n else h_b
+h_n:     set 1=0                                         if txready goto h_ld else h_lt
+h_lt:    set 2=1 timer=TA wait timer
+h_l2:    set 2=0                                         goto h_idle

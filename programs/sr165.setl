@@ -1,0 +1,22 @@
+; 74HC165 shift-register chain (inputs): a TX FIFO byte k reads k registers:
+; /PL (slot 0) pulses low to load them, then each bit is sampled from Q7 and
+; CLK (slot 1) rises to shift the next one in; every 8 bits go to RX (the
+; nearest register first).  Bits are counted by a sentinel in SR, bytes by the
+; counter.  Half a clock = TA + 1 ticks.  MSB-first lane.
+.pin q7 ui0
+.lane sr165
+s_idle:  set 0=1 1=0 wait txready                        goto s_tok
+s_tok:   pop
+s_cnt:   cnt sr
+s_pl:    set 0=0 timer=TA wait timer                     ; load
+s_rel:   set 0=1 timer=TA wait timer
+s_by:    ld 1
+s_smp:   in q7 shift                                     if bit goto s_l else s_k
+s_k:     set 1=1 timer=TA wait timer
+s_k2:    set 1=0 timer=TA wait timer                     goto s_smp
+s_l:     set 1=1 timer=TA wait timer                     ; the 8th bit
+s_l2:    set 1=0 timer=TA wait timer
+s_l3:    in q7 shift
+s_push:  push dec                                        if cnt0 goto s_idle else s_nx
+s_nx:    set 1=1 timer=TA wait timer
+s_nx2:   set 1=0 timer=TA wait timer                     goto s_by

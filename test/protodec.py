@@ -1221,3 +1221,117 @@ def pd_decode(edges, ui):
         if syms[-1] == "EOP":
             break
     return pre, syms
+
+
+# ------------------------------------------------------------------ shift registers
+def hc595_chain(b, ser, srclk, rclk, n, log):
+    """n 74HC595s in a chain: SER shifted in on SRCLK rises; on an RCLK rise
+    the output registers (the nearest first) are appended to `log`."""
+    P = b.pins
+    sh = [0] * (8 * n)
+    while True:
+        yield lambda: P.line(srclk) == 1 or P.line(rclk) == 1
+        if P.line(srclk) == 1:
+            sh = [P.line(ser)] + sh[:-1]
+            yield lambda: P.line(srclk) == 0
+        else:
+            regs = [sum(sh[8 * k + i] << i for i in range(8)) for k in range(n)]
+            log.append(regs)
+            yield lambda: P.line(rclk) == 0
+
+
+def hc165_chain(b, pl, clk, q7_ui, values):
+    """74HC165s in a chain: /PL low loads `values` (the nearest register
+    first, MSB of each first out); CLK rises shift; Q7 drives ui[q7_ui]."""
+    P = b.pins
+    bits = []
+    while True:
+        yield lambda: P.line(pl) == 0
+        bits = [(v >> (7 - i)) & 1 for v in values for i in range(8)]
+        P.set_ui(q7_ui, bits[0])
+        yield lambda: P.line(pl) == 1
+        while True:
+            yield lambda: P.line(clk) == 1 or P.line(pl) == 0
+            if P.line(pl) == 0:
+                break
+            bits = bits[1:] + [0]
+            P.set_ui(q7_ui, bits[0])
+            yield lambda: P.line(clk) == 0 or P.line(pl) == 0
+            if P.line(pl) == 0:
+                break
+        # (another load)
+        continue
+
+
+# ------------------------------------------------------------------ TM1637
+def tm1637_chip(b, clk, dio, log, who="tm"):
+    """A TM1637: START (DIO falls while CLK is high), bytes LSB first sampled
+    on CLK rises, an ACK (DIO pulled low through the 9th clock), STOP.  Each
+    transaction's bytes are appended to `log`."""
+    P = b.pins
+    C, D = f"uio{clk}", f"uio{dio}"
+    while True:
+        yield lambda: P.line(C) == 1 and P.line(D) == 1
+        yield lambda: P.line(D) == 0 or P.line(C) == 0
+        if P.line(C) == 0:
+            continue
+        got = []
+        while True:
+            yield lambda: P.line(C) == 0
+            # a byte: 8 rises; a STOP: DIO rises while CLK is high
+            v, k, stop = 0, 0, False
+            while k < 8:
+                yield lambda: P.line(C) == 1
+                bit = P.line(D)
+                while P.line(C) == 1:
+                    if P.line(D) != bit:
+                        stop = True
+                        break
+                    yield 1
+                if stop:
+                    break
+                v |= bit << k
+                k += 1
+            if stop:
+                log.append(got)
+                break
+            got.append(v)
+            yield lambda: P.line(C) == 0
+            P.drive(dio, 0, who)                       # ACK
+            yield lambda: P.line(C) == 1
+            yield lambda: P.line(C) == 0
+            P.drive(dio, 1, who)
+
+
+# ------------------------------------------------------------------ Qi
+def qi_decode(edges, half):
+    """Qi power-receiver packets: bi-phase bits (as BMC), then 11-bit frames
+    after the preamble.  Returns [(bytes, parity_ok)]."""
+    w = Wave(edges)
+    ts = w.t[1:]
+    ui = 2 * half
+    bits, i = [], 0
+    while i + 1 < len(ts):
+        d = ts[i + 1] - ts[i]
+        if abs(d - ui) <= ui // 4:
+            bits.append(0)
+            i += 1
+        elif abs(d - half) <= ui // 4 and i + 2 < len(ts):
+            bits.append(1)
+            i += 2
+        else:
+            i += 1
+    k = 0
+    while k < len(bits) and bits[k] == 1:
+        k += 1
+    pre = k
+    out, ok = [], True
+    while k + 11 <= len(bits):
+        f = bits[k:k + 11]
+        if f[0] != 0:
+            break
+        v = sum(f[1 + j] << j for j in range(8))
+        ok &= (sum(f[1:10]) & 1) == 1 and f[10] == 1
+        out.append(v)
+        k += 11
+    return pre, out, ok

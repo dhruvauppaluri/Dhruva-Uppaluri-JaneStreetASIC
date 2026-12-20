@@ -103,6 +103,12 @@ the X.25 FCS, Manchester).
 | `rc_ppm` | four channels from the tape, repeated with the sync gap; channel times decoded back |
 | `stepper` | three moves in both directions: pulses counted with the DIR level at each |
 | `usb_pd` | a USB PD Request message on the CC line: preamble, SOP K-codes, 4b5b symbols, EOP and BMC timing decoded independently; the CRC-32 checked |
+| `usb_pd_rx` | a Source_Capabilities message from `pd_tx` decoded by `pd_rx` on chip (BMC, SOP hunt, 5b/4b table, EOP), rebuilt from nibbles with its CRC-32 checked |
+| `smart_card` | the card answers two resets with its ATR, 8E2 with even parity, checked by a testbench reader |
+| `shift_registers` | two 74HC595s latched twice, two 74HC165s read, each against a chip model |
+| `tm1637` | the three transactions that show "12:34", against a chip model that ACKs each byte |
+| `qi` | a Qi Control Error packet: preamble, bi-phase bits, 11-bit frames with odd parity, checksum |
+| `bridge_uart_i2c` | UART bytes from a testbench flow through a lane link into the I²C controller and are written to an I²C device, with no host in the data path |
 | `usb_device` | **enumeration with no CPU**: a USB full-speed host model (NRZI, stuffing, CRC5/CRC16, turnaround timeout) does GET_DESCRIPTOR device (64) at address 0, SET_ADDRESS 23, device, configuration (9 then 18), string 0 and the product string, a device qualifier that must STALL, SET_CONFIGURATION; an IN before any request is NAKed; address 0 is dead afterwards; every response starts 2 to 6.5 bit times after the host's end of packet |
 
 The same tests also run on the IHP SRAM macro models (`make SETL_MEM=ihp
@@ -110,6 +116,9 @@ COCOTB_TEST_MODULES=test_protocols`, in CI): the records and the tape then live
 in the macros' behavioural models, which power up with random contents. That
 run caught two tests that let a program prefetch a tape byte they had never
 written; the tests now write it.
+
+Which instruction-set features the library uses, and how often the tests
+exercise them: [COVERAGE.md](COVERAGE.md) (`test/isa_coverage.py`).
 
 ## 3. Constrained-random co-simulation (`test/test_random.py`)
 
