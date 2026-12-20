@@ -1,0 +1,8 @@
+round 6743379 randomness 543b8c049c7cbc6046de3676e3d8b89c0fbf305c015754de7d663999224fa512
+pool of 55
+rc_encode
+nrf24l01
+rtc8564
+ds1307
+em4100
+rfm12
