@@ -6,10 +6,11 @@
 |---|---|
 | Architecture | one 8-lane core (2/4/8-slot barrel); lanes 0-1 with clock-rate bit engines and CRC to 32 bits; a 2 KB tape; lane links; see [SETL2.md](SETL2.md) |
 | Executable spec | `tools/setl/model.py` extended (engines, tape, links, pages) |
-| Programs | 84 programs in 45 protocol families ([PROTOCOLS.md](PROTOCOLS.md)), including USB full-speed enumeration with no CPU (`usb_dev` 87 + `usb_ctl` 124 records), a CAN node with ACK, a 1-Wire device in the ROM search, a SPI flash and an MDIO PHY served from the tape |
-| Protocol tests | 40 in `test/protocols.py`, one source run on the golden model (pytest) and on the RTL with the model in lockstep; each against an independent decoder or device model |
+| Programs | 90 programs in 51 protocol families (6 written blind) ([PROTOCOLS.md](PROTOCOLS.md)), including USB full-speed enumeration with no CPU (`usb_dev` 87 + `usb_ctl` 124 records), a CAN node with ACK, a 1-Wire device in the ROM search, a SPI flash and an MDIO PHY served from the tape |
+| Protocol tests | 48 in `test/protocols.py` (7 of them the blind trial's, [blind/RESULTS.md](blind/RESULTS.md): 6 of 6 protocols pass), all also on the IHP SRAM models; 27 waveforms judged by sigrok; one source run on the golden model (pytest) and on the RTL with the model in lockstep; each against an independent decoder or device model |
 | Directed tests | 31/31 (`test_setl2.py` 8 new + SETL 1's 23), lockstep model on every clock including every engine register |
-| Random co-sim | 32 seeds, about 4.2M clocks, 0 mismatches, all eight lanes, engines, tape and links |
+| Random co-sim | 80 seeds, about 11M clocks, 0 mismatches, all eight lanes, engines, tape and links (48 of them, 6.86M clocks, in the stress run: [STRESS.md](STRESS.md)) |
+| Stress | receiver clock-error sweeps; MIL-STD-1553 receiver improved from ±1.5 % to ±8.5 %; eight protocols at once on the 8-slot barrel ([STRESS.md](STRESS.md)) |
 | Formal | UART/SPI/I2C program proofs pass on the new lane RTL; unbounded barrel proof passes (records and tape); its 8-lane reachability witness is still open (stopped at depth 92) |
 | Synthesis | `NFULL = 2`, hierarchy-first synthesis, configuration registers as clock-gated latches: 33.7k cells, 493k µm² before placement repair |
 | Name | the submission is **Splice**: top module `tt_um_dhruvauppaluri_splice` (2026-12-19) |

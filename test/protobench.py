@@ -175,7 +175,12 @@ class Bench:
         """Hand this test's waveform to an outside decoder (sigrok; test/sigrok_judge.py).
         signals: {VCD name: pin}; decoder: sigrok-cli -P spec using those names;
         ann: the -A annotation filter; expect: the values the decoder must report,
-        in order (strings); pattern: how to pull a value out of each output line.
+        in order (strings), matched as whole words; pattern: how to pull a value
+        out of each output line.  ns_per_cycle is per *clock* (20.83 at 48 MHz),
+        not per lane tick.  The waveform starts at cycle t0 with each signal's
+        level there: leave the bus idle for a while after t0, or a decoder that
+        waits for an idle level may miss the first transaction.  Use unit="us"
+        for slow protocols (captures of many milliseconds).
         Only active when SPLICE_JUDGE names a directory (on the model backend)."""
         import json
         d = os.environ.get("SPLICE_JUDGE")

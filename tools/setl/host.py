@@ -137,11 +137,13 @@ class Setl:
     # ---- lane configuration -------------------------------------------------
     def config_lane(self, lane, start, ta=0, tb=0, div=0, msb=False, outmap=(),
                     outinit=0xF, match=0, mask=0, ctrl=0):
-        """Lane 0-7 (lanes 4-7 are on register page 1)."""
-        page, lane = lane >> 2, lane & 3
-        """outmap: up to 4 entries, each a pin name ('uo3', 'uio1') or a tuple
+        """Lane 0-7 (lanes 4-7 are on register page 1).  msb sets CTRL[0], the
+        bit order of the state graph and of the lane's bit engine.
+
+        outmap: up to 4 entries, each a pin name ('uo3', 'uio1') or a tuple
         (pin, 'od'|'pp'|'oe', invert) or None.  'oe' (uio pins only) is tri-state:
         the next slot (k+1) is the output enable."""
+        page, lane = lane >> 2, lane & 3
         om = []
         for k in range(4):
             e = outmap[k] if k < len(outmap) else None

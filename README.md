@@ -17,13 +17,20 @@ a program, not changing the silicon.
 
 ## What it does
 
-- **84 programs in 45 protocol families**, catalogued in
+- **90 programs in 51 protocol families**, catalogued in
   [docs/PROTOCOLS.md](docs/PROTOCOLS.md): UART (8N1, parity, auto-baud), Modbus RTU,
   MIDI, IrDA SIR, DMX512, LIN, SPI, I²C, SMBus/PMBus with PEC on chip, 1-Wire, USB low and full speed, 10BASE-T (with link pulses),
   CAN (a full node: frames out, and in with de-stuffing, CRC-15 and the ACK), JTAG, SWD, PS/2, WS2812, Manchester, NEC and RC-5 infrared, DCC, Wiegand, ARINC 429,
   MIL-STD-1553, HDMI-CEC, MDIO, I²S, SENT, DHT22, HDLC/AX.25, NMEA 0183 (checksum on
   chip), USB Power Delivery (BMC, 4b5b, both ways), Qi wireless power, ISO 7816 smart card,
-  74HC595/165 shift registers, TM1637, RC servo and PPM, stepper STEP/DIR, quadrature, HX711, SSI and DALI.
+  74HC595/165 shift registers, TM1637, RC servo and PPM, stepper STEP/DIR, quadrature, HX711, SSI and DALI;
+  and, written blind, EM4100 RFID, RFM12 and nRF24L01 radios, DS1307 and RTC-8564 clocks and PT2262 remotes.
+- **New protocols can be written from the documents alone.** In a [blind trial](docs/blind/RESULTS.md)
+  a public random beacon drew six protocols from sigrok's catalogue after the pool and rules were
+  committed. Each was written by a fresh author who had only these documents and the tools.
+  **All six pass** the golden model, sigrok's own decoder and the RTL in lockstep. Among them is
+  a DS1307 that keeps time on a second lane. What the authors had to discover is now in the
+  [architecture guide](docs/ARCHITECTURE.md#programming-patterns-and-pitfalls).
 - **It enumerates as a USB device with no CPU.** Two lanes run USB full speed's
   chapter 9 as state graphs: one turns its bit engine around between receive and
   transmit and answers tokens 3 to 6 bit times after the host's end of packet; the
@@ -44,11 +51,12 @@ a program, not changing the silicon.
 - **Verified the same way every time.** Each protocol test drives the chip only through
   its host port and pins, checks the pins with an independent decoder or device model,
   and runs on the RTL with the golden model compared on every clock (every lane and
-  engine register): 31 directed tests, 40 protocol-library tests (all also passing on the IHP
-  SRAM models and on the routed gate-level netlist, and 20 of their waveforms judged by
-  sigrok's own decoders), constrained-random
-  co-simulation (16 seeds, about 2 million clocks, zero mismatches), and formal proofs
-  that the barrel never stalls a lane.
+  engine register): 31 directed tests, 48 protocol-library tests including the 7 from the
+  blind trial (all 48 also passing on the IHP SRAM models, the first 40 on the routed
+  gate-level netlist, and 27 waveforms judged by sigrok's own decoders), constrained-random
+  co-simulation (80 seeds, about 11 million clocks on all eight lanes, zero mismatches),
+  [stress sweeps](docs/STRESS.md) of every receiver's tolerance to clock error, and formal
+  proofs that the barrel never stalls a lane.
 - **It fits.** The full Tiny Tapeout flow completes in the 8×4 tile: zero DRC errors
   (detailed router and the PDK's KLayout deck), LVS clean, timing met at all three corners
   at 48 MHz, 38.6k cells at 65 % utilization beside two SRAM macros, and the routed
@@ -65,6 +73,8 @@ The chip has not been fabricated; nothing here has run on silicon yet. The
 | **Judges: start here** (five minutes, in the competition's order) | [docs/SUBMISSION.md](docs/SUBMISSION.md) |
 | Protocol library (every program, its size, its tests) | [docs/PROTOCOLS.md](docs/PROTOCOLS.md) |
 | Waveforms judged by sigrok's own decoders | [docs/SIGROK.md](docs/SIGROK.md) |
+| Blind trial: six protocols written from the documents alone | [docs/blind/RESULTS.md](docs/blind/RESULTS.md) |
+| Stress: tolerance to clock error, eight protocols at once | [docs/STRESS.md](docs/STRESS.md) |
 | Instruction-set coverage of the library | [docs/COVERAGE.md](docs/COVERAGE.md) |
 | How it compares with the other entries | [docs/COMPETITION.md](docs/COMPETITION.md) |
 | Why this design, and the field it competes in | [docs/SETL2.md](docs/SETL2.md) |

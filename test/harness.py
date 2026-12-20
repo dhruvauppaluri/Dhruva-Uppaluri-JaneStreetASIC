@@ -116,7 +116,11 @@ class Harness:
         for i, L in enumerate(m.lanes):
             rl = core.g_lane[i].lane
             for n in self.LANE_REGS:
-                rv = int(getattr(rl, n).value)
+                raw = getattr(rl, n).value
+                if not raw.is_resolvable:
+                    raise AssertionError(f"lane{i}.{n} is unknown in the RTL ({raw}) "
+                                         f"at cycle {self.cycle}; model={getattr(L, n)}")
+                rv = int(raw)
                 mv = int(getattr(L, n))
                 if rv != mv:
                     diff.append(f"lane{i}.{n} rtl={rv} model={mv}")

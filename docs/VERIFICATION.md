@@ -114,10 +114,21 @@ the X.25 FCS, Manchester).
 The same tests also run on the IHP SRAM macro models (`make SETL_MEM=ihp
 COCOTB_TEST_MODULES=test_protocols`, in CI): the records and the tape then live
 in the macros' behavioural models, which power up with random contents. That
-run caught two tests that let a program prefetch a tape byte they had never
-written; the tests now write it.
+run caught three tests that let a program prefetch a tape byte they had never
+written (the last was a blind-trial program, whose prefetched byte is discarded
+before use); the tests now write it. All 48 pass.
 
-All 40 protocol tests also pass on the **routed gate-level netlist** (the
+The 7 blind-trial tests (`blind_*`, from `test/blind_<name>.py`, unchanged
+except for that one tape byte) are part of the suite: they run on the model, on
+the RTL in lockstep, on the IHP models and under sigrok in every CI run. How
+they were made: [blind/README.md](blind/README.md); results and what their
+authors had to discover: [blind/RESULTS.md](blind/RESULTS.md).
+
+Stress ([STRESS.md](STRESS.md), `test/stress.py`): each receiver is swept
+against a testbench sender with a clock error until frames stop arriving
+exactly; eight protocols run at once on the 8-slot barrel (`eight_at_once`).
+
+The 40 protocol tests written before the blind trial also pass on the **routed gate-level netlist** (the
 local signoff build, the same configuration CI hardens: standard cells, the
 clock-gated configuration latches and the IHP SRAM macro models; `make
 GATES=yes COCOTB_TEST_MODULES=test_protocols`, about 45 minutes on a laptop).
@@ -129,7 +140,7 @@ exercise them: [COVERAGE.md](COVERAGE.md) (`test/isa_coverage.py`).
 
 ## 3. Constrained-random co-simulation (`test/test_random.py`)
 
-Each seed generates random 64-bit records for all four lanes (24 states each, all
+Each seed generates random 64-bit records for all eight lanes (24 states each, all
 condition and action encodings including the reserved ones). It also randomises the
 configuration: barrel width, dividers, bit order, pin maps with open-drain and
 inversion, match and mask. Random pin activity is driven on `ui[4:0]` and the `uio` bus.
@@ -139,7 +150,8 @@ The lockstep comparator (section 1) is the oracle.
 
 The current default is 16 seeds, about 850k clock cycles, about 270k lane ticks and about
 22k state entries. All seeds show zero mismatches. Coverage counters (`model.cov`) are
-printed per seed.
+printed per seed. Longer runs so far: 80 seeds, about 11 million clocks, zero
+mismatches (the last 48 seeds, 6,858,759 clocks, from `SETL_SEED0=1001`).
 
 The stimulus is coverage-directed. The test watches the golden model, and a lane that
 has not changed state since the last look (parked on a condition that may never come) is

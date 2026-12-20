@@ -69,7 +69,7 @@ the RTL is checked against it every cycle (see `VERIFICATION.md`).
 | 14:13 | `TMR`     | 0 –, 1 load TA, 2 load TB, 3 load IMM |
 | 12:11 | `FLAG`    | 0 –, 1 set lane flag, 2 clear lane flag, 3 raise host event |
 | 10:9  | `XOP`     | timing learning: 0 –, 1 stopwatch ← 0, 2 TA ← SW, 3 TB ← SW + SW/2 |
-| 8:0   | `IMM`     | immediate |
+| 8:0   | `IMM`     | immediate: **one per record**, shared by `cnt=N`, `timer=N`, `ld N` and every SETL 2 op (`tape rd`, `ptr clr`, `crc clr`, `ser`…), so a state can use only one of them |
 
 ### What one tick does
 
@@ -102,7 +102,7 @@ So `timer=N … wait timer` makes the state last N+1 ticks. Without a wait, a st
 | 3 | `txready` | TX FIFO not empty |
 | 4 | `rxfull` | RX FIFO full |
 | 5 | `pin` | `in[ISEL]` high |
-| 6/7/8 | `rise`/`fall`/`edge` | `in[ISEL]` changed since the previous tick *in this state* (never on the entry tick) |
+| 6/7/8 | `rise`/`fall`/`edge` | `in[ISEL]` changed since the previous tick *in this state* (never on the entry tick: an edge that lands as the state is entered is lost, so where the input may already have moved, wait on the level with `wait pin` / `wait !pin`) |
 | 9 | `edge_or_timer` | edge, or timer == 0 (timeouts) |
 | 10 | `match` | `((SR ^ MATCH) & MASK) == 0` |
 | 11 | `bit` | SR out-end bit |
@@ -120,6 +120,13 @@ So `timer=N … wait timer` makes the state last N+1 ticks. Without a wait, a st
 | 16–22 | `uo[0..6]`: the chip's own outputs, read back one clock late (registered), for lane-to-lane links on chip |
 | 24–27 | lane flags 0–3, for lane-to-lane synchronisation |
 | 30 / 31 | constant 0 / 1 |
+
+**One input per state.** `ISEL` feeds the shift-in bit *and* every pin condition
+(`pin`, `rise`, `fall`, `edge`, `edge_or_timer`) of the state, for both the wait and
+the branch. Two consequences: a state that shifts a constant (`in zero shift`,
+`in one shift`) cannot also wait on a pin, so split it into two states; and a
+target that must watch two inputs at once (SCL and SDA, SCK and CS) polls them in
+alternate states (see *Programming patterns* below).
 
 ### Outputs
 
@@ -259,6 +266,7 @@ tests run unchanged). SETL 2 adds the following. Rationale and results: [SETL2.m
   argument (and the formal proof) is unchanged.
 * **Full lanes 0-1** (NFULL = 2; lanes 2-3 are light): bit engine, CRC up to 32 bits, 8-deep TX and 16-deep RX FIFO.
   **Light lanes 2-7**: state graph, tape and links, 16-bit CRC, 4-deep FIFOs.
+  Light lanes run only in 4- or 8-slot mode, so their tick is at least 4 clocks (83 ns at 48 MHz).
 * `RUNALL` (page 2, 0xC0) starts or stops all eight lanes in one clock.
 
 ## Host pages
@@ -305,7 +313,9 @@ all lanes, `0xC4` barrel mode.
 `in_vec` gains three per-lane entries: 23 = the flag of the partner lane (g ^ 4),
 28 = **brdy** (TX: holding register empty; RX: a byte is ready), 29 = **bend**
 (TX: drained, line idle; RX: end of frame). Flags 24-27 are those of the lane's
-own group of four.
+own group of four; a lane can read its own flag as an input, which makes it a
+one-bit mode register (`flag set` … `in flag0 if pin …`). `brdy` and `bend` are
+inputs, not conditions: select them and test the pin, e.g. `in brdy wait pin`.
 
 ## New ops
 
@@ -326,7 +336,11 @@ pop/push/ld); IMM[7:0] selects the op. Assembler syntax in `tools/setl/asm.py`.
 | `be on`, `be off`, `stuff on`, `stuff off`, `be rx`, `be tx` | 0x130-35 | engine control (a lane op wins over a host write in the same clock) |
 
 A tape read returns in the clock after the lane's slot, so it is always ready by
-the lane's next tick: the next state sees the byte in SR. A `ser` with the
+the lane's next tick: the next state sees the byte in SR. The byte lands on that
+next tick even if the lane is still waiting in the same state, so `tape rd` with
+a wait is a prefetch. `tape lut`, `ptr sr`, `cnt sr` and `tape wr` all use SR
+*after* this tick's load and shift. The pointer only moves forward (`++`) or to
+{PBASE, SR} / {PBASE, 0}: to revisit a byte, rebuild the pointer from SR. A `ser` with the
 holding register full is dropped and sets BE_STAT[3].
 
 ## Bit engine (lanes 0-1)
@@ -355,6 +369,15 @@ assembled, and the CRC restarts from INIT after CRCSKIP bytes. End of frame: SE0
 on ISEL and ISEL+1, or IDLE×16 clocks without an edge. External-clock mode
 samples ISEL on each selected edge of CSEL (TX shifts on them).
 
+Bit order in both directions (and the order bits enter the HUNT window) follows
+the lane's `CTRL[0]`, as for the state graph. The sync hunt is 8 bits; a longer
+sync word (RFM12's 2D D4) is checked by the state graph on the bytes that
+follow. With IDLE ending a frame, the receiver keeps sampling the idle line
+until the timeout: a short IDLE ends frames quickly but limits the longest run
+of identical bits in the payload, while a long one can append a partial byte
+of idle bits. Choose IDLE just above the longest run the protocol allows.
+
+
 ## Links
 
 Each clock, lane *g* with LINK enabled takes one byte from its source's RX FIFO
@@ -366,3 +389,32 @@ source, the lowest-numbered gets it.
 
 `OMAP[7]` + `OMAP[5]` (tri-state + open-drain bits together) = tri-state with
 slot 3 as the output enable (USB: D+ and D- on slots 0 and 1, enable on slot 3).
+
+## Programming patterns and pitfalls
+
+Collected from the [blind trial](blind/RESULTS.md), where fresh authors wrote six
+protocols from these documents alone. Each item is something an author had to
+discover.
+
+* **One immediate per state.** `cnt=8` and `tape rd` cannot share a state; nor
+  can `timer=N` and `ptr clr`. Split the state, or move one op into the
+  previous state.
+* **One input per state.** See *Input vector* above. To watch two inputs (an I²C
+  or SPI target watching its clock and its select or data line), poll them in
+  two alternating states; each input is then seen every 2 ticks, so the other
+  side must hold a line for more than 2 ticks (83 ns at 48 MHz with 2 lanes)
+  after a clock edge. Real 400 kHz I²C controllers hold SDA for about 300 ns,
+  well above that.
+* **Edges at state entry.** `rise`/`fall`/`edge` never fire on the entry tick.
+  Prefer level waits wherever the input may already have changed.
+* **Throughput of target modes.** Each received clock edge costs about 2 clocks
+  of input synchronisation, a tick to see it and a tick to enter the next
+  state, plus the output flop. A software SPI target therefore runs to about
+  clk/12-clk/16 (3-4 MHz at 48 MHz); the blind nRF24L01 runs at 3 MHz, the
+  RFM12 at 2.4 MHz.
+* **Unwritten tape.** A prefetching `tape rd` after the last byte of a table
+  reads one byte beyond it. On silicon that byte is discarded, but tests should
+  write it so the IHP SRAM model (which starts as X) stays defined.
+* **Rate-free programs.** Put bit times in `TA`/`TB` (or constants) rather than
+  counting ticks in states, so one program runs at any rate the host sets.
+

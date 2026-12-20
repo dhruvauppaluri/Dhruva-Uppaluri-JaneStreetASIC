@@ -55,7 +55,10 @@ def test_rc_encode(b):
     b.pins.set_ui(0, 1)                                   # TE released (pulled up)
     yield b.host.load_image(image)
     yield b.host.set_lanes(4)
-    yield b.host.write_tape(TAPE, bytes(TRIT_BYTE[t] for t in CODE))
+    # + one pad byte: after the last pin the program prefetches the next byte,
+    # which the sync then discards; on the IHP SRAM model an unwritten byte is X
+    # (found by the IHP run after the trial; the program itself is unchanged)
+    yield b.host.write_tape(TAPE, bytes(TRIT_BYTE[t] for t in CODE) + b"\x00")
     yield b.host.config_tape(LANE, pbase=TAPE >> 8)
     yield b.host.config_lane(LANE, start=syms["rc_encode"], ta=A_TICKS - 1, tb=2 * A_TICKS - 1,
                              msb=True, outmap=["uo0"], outinit=0)
