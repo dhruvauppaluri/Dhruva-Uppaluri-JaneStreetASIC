@@ -13,7 +13,7 @@ trial = int(sys.argv[1]) if len(sys.argv) > 1 else 1
 doc = open(os.path.join(os.path.dirname(__file__), "README.md")).read()
 doc = doc.split("\n# Round 2\n")[trial - 1]
 pool = re.findall(r"^\s*\d+ (\w+)$", doc.split("```")[1], re.M)
-rnd_no = int(re.search(r"round (\d+)", doc).group(1))
+rnd_no = int(re.search(r"\*\*round (\d+)\*\*", doc).group(1))
 count = int(re.search(r"the first \*\*(\d+)\*\* distinct", doc).group(1))
 url = f"https://api.drand.sh/public/{rnd_no}"
 try:

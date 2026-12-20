@@ -1,0 +1,14 @@
+round 6743991 randomness 6f54b010de80dafca60c17c7b4ed8631b0c762051c9fca205d9049b218bfd70a
+pool of 49
+seven_segment
+adf435x
+em4305
+nunchuk
+mxc6225xu
+ac97
+ade77xx
+avr_pdi
+tca6408a
+maple_bus
+eeprom93xx
+atsha204a
