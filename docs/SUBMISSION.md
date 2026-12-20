@@ -46,7 +46,8 @@ link pulses), plus JTAG, SWD, PS/2 and CAN (TX, RX and ACK).
   (`tools/setl/model.py`), compared with the RTL on **every clock of every
   test**, every lane and engine register, not just the pins.
 * Tests written once, run on the model (seconds) and on the RTL, again with
-  the IHP SRAM macro models, and on the **routed gate-level netlist**.
+  the IHP SRAM macro models, and on the **routed gate-level netlist**: all 40
+  protocol tests pass on each.
 * Constrained-random co-simulation, formal proofs that the barrel never
   stalls a lane and of the UART/SPI/I²C programs ([VERIFICATION.md](VERIFICATION.md)),
   and an instruction-set coverage report ([COVERAGE.md](COVERAGE.md)).

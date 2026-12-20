@@ -44,8 +44,9 @@ a program, not changing the silicon.
 - **Verified the same way every time.** Each protocol test drives the chip only through
   its host port and pins, checks the pins with an independent decoder or device model,
   and runs on the RTL with the golden model compared on every clock (every lane and
-  engine register): 31 directed tests, 40 protocol-library tests (also run on the IHP
-  SRAM models, and 20 of their waveforms judged by sigrok's own decoders), constrained-random
+  engine register): 31 directed tests, 40 protocol-library tests (all also passing on the IHP
+  SRAM models and on the routed gate-level netlist, and 20 of their waveforms judged by
+  sigrok's own decoders), constrained-random
   co-simulation (16 seeds, about 2 million clocks, zero mismatches), and formal proofs
   that the barrel never stalls a lane.
 - **It fits.** The full Tiny Tapeout flow completes in the 8×4 tile: zero DRC errors

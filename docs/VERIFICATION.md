@@ -117,6 +117,13 @@ in the macros' behavioural models, which power up with random contents. That
 run caught two tests that let a program prefetch a tape byte they had never
 written; the tests now write it.
 
+All 40 protocol tests also pass on the **routed gate-level netlist** (the
+local signoff build, the same configuration CI hardens: standard cells, the
+clock-gated configuration latches and the IHP SRAM macro models; `make
+GATES=yes COCOTB_TEST_MODULES=test_protocols`, about 45 minutes on a laptop).
+On gate level the lockstep model is off; the checks are the tests' own
+decoders and device models.
+
 Which instruction-set features the library uses, and how often the tests
 exercise them: [COVERAGE.md](COVERAGE.md) (`test/isa_coverage.py`).
 
