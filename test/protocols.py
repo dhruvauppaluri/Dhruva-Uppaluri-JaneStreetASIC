@@ -54,6 +54,8 @@ def uart_parity(b):
         yield b.wait(len(data) * 12 * bc + 6 * bc)
         got = pd.uart_decode(b.la.edges("uo2"), bc, par=mode, t0=t0)
         assert [g[1] for g in got] == data, (mode, got)
+        b.judge(f"uart_{mode}", {"TX": "uo2"}, f"uart:tx=TX:baudrate={1_000_000_000 // bc}:parity={mode}",
+                "uart=tx-data", [f"{v:02X}" for v in data], t0=t0)
         assert all(g[2] and g[3] for g in got), f"{mode} parity/stop wrong: {got}"
         # receive: three good frames, then one with a corrupted parity bit
         sent = [0x3C, 0x00, 0xFF]
@@ -100,6 +102,8 @@ def dmx512(b):
     per_frame = (brk + 2 * bit + (N + 1) * (11 * bit + 1) + 2 * bit) * 2
     yield b.wait(int(1.15 * per_frame) + brk * 2)
     frames = pd.dmx_decode(b.la.edges("uo0"), bc, t0=t0)
+    b.judge("dmx512", {"DMX": "uo0"}, "dmx512:dmx=DMX", "dmx512=data",
+            ["0 / 0x0"] + [f"{v} / {v:#x}" for v in frame[1:N + 1]], ns_per_cycle=250, t0=t0, pattern=r"^dmx512-1: (.*)$")
     assert frames, "no DMX frame"
     sc, slots, brk_c, mab_c = frames[0]
     assert sc == 0 and bytes(slots) == frame[1:], f"slots differ ({len(slots)} decoded)"
@@ -159,7 +163,10 @@ def lin_bus(b):
     yield b.until(b.done(h), 60 * slow)
     yield b.wait(6 * 10 * slow)
     frames = pd.lin_decode(b.la.edges("uio0"), t0=t0)
-    want = [(pub, resp_b), (other, d2 + [pd.lin_checksum(d2, other)]), (pub, resp_b)]
+    d2_c = pd.lin_checksum(d2, other)
+    want = [(pub, resp_b), (other, d2 + [d2_c]), (pub, resp_b)]
+    b.judge("lin", {"LIN": "uio0"}, f"uart:rx=LIN:baudrate={1_000_000_000 // bc},lin", "lin=data",
+            ["ID: 12", "Data: 0x11", "Data: 0x22", "Data: 0x33", f"Checksum: 0x{resp_b[-1]:02X}", "ID: 05", "Data: 0xA0", "Data: 0x0B", f"Checksum: 0x{d2_c:02X}"], t0=t0, pattern=r"^lin-1: (.*)$")
     assert [(f[1], f[2]) for f in frames] == want, frames
     assert abs(frames[2][0] - slow) <= 2, frames[2][0]
     st = yield b.host.status(1)
@@ -204,6 +211,8 @@ def onewire_controller(b):
     st = yield b.host.status(0)
     got = bytes((yield b.host.pop(0, st["rx"])))
     assert got == bytes([0x00, 0x33]) + ROM_A, got.hex()
+    b.judge("onewire", {"OWR": "uio0"}, "onewire_link:owr=OWR,onewire_network", "onewire_network",
+            ["Reset/presence: true", "ROM command: 0x33", f"ROM: 0x{int.from_bytes(ROM_A, 'little'):016x}"], ns_per_cycle=500, pattern=r"^onewire_network-1: (.*)$")
     crc = yield b.host.read_crc(0)
     assert crc & 0xFF == 0, f"CRC-8 over the ROM: {crc:#x}"
 
@@ -264,7 +273,7 @@ def ir_nec(b):
     cr, crs = src("carrier.setl", 16)
     rx, rxs = src("nec_rx.setl", 24)
     yield b.host.load_image({**tx, **cr, **rx})
-    unit = 20                                  # ticks per NEC unit
+    unit = 80                                  # ticks per NEC unit
     uc = 2 * unit
     yield b.host.config_lane(0, start=txs["nec_tx"], ta=unit - 1, tb=3 * unit - 1,
                              outmap=["uo0", ("uo1", "pp", True)])
@@ -279,6 +288,8 @@ def ir_nec(b):
     yield b.host.push(0, frame)
     yield b.wait((16 + 8 + 32 * 4 + 6) * uc)
     got = pd.nec_decode(b.la.edges("uo0", t0), uc)
+    b.judge("ir_nec", {"IR": "uo0"}, "ir_nec:ir=IR:polarity=active-high", "ir_nec=addr:cmd",
+            ["Address: 0x04", "Command: 0x18"], unit="us", ns_per_cycle=562500 / uc, t0=t0, pattern=r"^ir_nec-1: (.*)$")
     assert got == [frame], got
     # the carrier runs on uo1 (inverted: a 6-tick period)
     lows = pd.Wave(b.la.edges("uo1", t0)).pulses(0)
@@ -345,6 +356,8 @@ def wiegand(b):
     yield b.host.push(0, data[3:])
     yield b.wait(30 * (pulse + gap) * 2 + 4 * gap * 2)
     got = pd.wiegand_decode(b.la.edges("uo0", t0), b.la.edges("uo1", t0))
+    b.judge("wiegand", {"D0": "uo0", "D1": "uo1"}, "wiegand:d0=D0:d1=D1", "wiegand",
+            ["26 bits " + "".join(map(str, bits))], ns_per_cycle=2500, t0=t0, pattern=r"^wiegand-1: (.*)$")
     assert [g[1] for g in got] == bits, got
     st = yield b.host.status(1)
     rxb = list((yield b.host.pop(1, st["rx"])))
@@ -488,6 +501,8 @@ def hdmi_cec(b):
     st1 = yield b.host.status(1)
     assert st1["rx"] == 2 and st1["event"] == 1, st1
     fr = pd.cec_decode(b.la.edges("uio0", t0), tick)
+    b.judge("cec", {"CEC": "uio0"}, "cec:cec=CEC", "cec=bytes:ack:nack",
+            ["0x04", "ACK", "0x44", "ACK", "0x41", "ACK", "0x05", "NACK", "0x04", "ACK", "0x8f", "ACK"], ns_per_cycle=5000, t0=t0, pattern=r"^cec-1: (.*)$")
     assert fr == [[(0x04, 0, True), (0x44, 0, True), (0x41, 1, True)],
                   [(0x05, 0, False)],
                   [(0x04, 0, True), (0x8F, 1, True)]], fr
@@ -529,6 +544,8 @@ def mdio(b):
     assert got == [0x0022, 0x1622, 0x1140, 0xFFFF], [hex(g) for g in got]
     assert bytes((yield b.host.read_tape(0x140, 2))) == b"\x11\x40"
     fr = pd.mdio_decode(b.la.edges("uo0", t0), b.la.edges("uio0", t0))
+    b.judge("mdio", {"MDC": "uo0", "MDIO": "uio0"}, "mdio:mdc=MDC:mdio=MDIO", "mdio=decode",
+            ["READ:  0022 PHYAD: 05 REGAD: 02", "READ:  1622 PHYAD: 05 REGAD: 03", "WRITE: 1140 PHYAD: 05 REGAD: 00", "READ:  1140 PHYAD: 05 REGAD: 00", "READ:  FFFF PHYAD: 07 REGAD: 02"], t0=t0, pattern=r"^mdio-1: (.*)$")
     assert fr == [("r", PHY, 2, 0x0022), ("r", PHY, 3, 0x1622), ("w", PHY, 0, 0x1140),
                   ("r", PHY, 0, 0x1140), ("r", 7, 2, 0xFFFF)], fr
 
@@ -567,6 +584,8 @@ def spi_flash(b):
         yield b.until(b.done(h), (len(data) + n + 2) * 20 * half)
         return r[len(data):]
     assert (yield from x([0x9F], 3)) == [0xEF, 0x40, 0x18]
+    b.judge("spiflash_id", {"CS": "ui0", "CLK": "ui1", "MOSI": "ui2", "MISO": "uo0"},
+            "spi:cs=CS:clk=CLK:mosi=MOSI:miso=MISO", "spi=miso-data", ["EF", "40", "18"], pattern=r"^spi-1: (.*)$")
     assert bytes((yield from x([0x03, 0x00, 0x00, 0x10], 8))) == image[0x10:0x18]
     assert bytes((yield from x([0x0B, 0x12, 0x34, 0xF8, 0x00], 16))) == image[0xF8:0x108]
     assert (yield from x([0x05], 2)) == [0x00, 0x00]
@@ -621,6 +640,8 @@ def i2s(b):
                              ctrl=isa.CTRL_CRC | isa.CTRL_CRC_IN)
     yield b.wait(int(2.6 * N) * 32 * 2 * half * 2)
     got = pd.i2s_decode(b.la.edges("uo3", t1), b.la.edges("uo4", t1), b.la.edges("uo5", t1))
+    b.judge("i2s", {"SCK": "uo3", "WS": "uo4", "SD": "uo5"}, "i2s:sck=SCK:ws=WS:sd=SD", "i2s=left:right",
+            [f"channel: 0000{v:04x}" for l, r in (loop[1:] + loop[:1]) for v in (l, r)], t0=t1, pattern=r"^i2s-1: (.*)$")
     # the first frame's WS edge comes from reset, so it may be missed: compare
     # from the first complete frame on
     k = got.index(loop[1])
@@ -684,6 +705,8 @@ def dht22(b):
     st = yield b.host.status(0)
     got = list((yield b.host.pop(0, st["rx"])))
     assert got == reading, got
+    b.judge("dht22", {"SDA": "uio0"}, "am230x:sda=SDA:device=am230x", "am230x", ["Byte: 0x02", "Byte: 0x8c", "Byte: 0x01", "Byte: 0x5f", f"Byte: {reading[4]:#04x}"],
+            ns_per_cycle=500, t0=t0, pattern=r"^am230x-1: (.*)$")
     # independent decode: high times after each 50-us low
     w = pd.Wave(b.la.edges("uio0", t0))
     highs = [n for s, n in w.pulses(1) if 2 * 15 <= n <= 2 * 90]
@@ -723,8 +746,8 @@ def hdlc(b):
 @protocol
 def ps2_device(b):
     """The chip is a PS/2 keyboard: it clocks scan codes out with odd parity
-    (lane 0), and takes a command from the host (request to send), ACKs it
-    and delivers it."""
+    (lane 0), waits while the host inhibits the clock after each byte, and
+    takes a command from the host (request to send), ACKs it and delivers it."""
     img, s = src("ps2_dev.setl", 0)
     yield b.host.load_image(img)
     half = 10
@@ -733,14 +756,17 @@ def ps2_device(b):
     yield b.host.config_crc(0, poly=1, init=1)
     yield b.host.run(1)
     rx = []
-    h = b.spawn(pd.ps2_host(b, 0, 1, "host", rx, cmd=0xED), "ps2host")
+    h = b.spawn(pd.ps2_host(b, 0, 1, "host", rx, cmd=0xED, inhibit=4 * half), "ps2host")
     yield b.wait(60 * 2 * half * 2)
     st = yield b.host.status(0)
     assert st["rx"] == 1 and rx and rx[0] == ("ack", 0), (st, rx)
     assert list((yield b.host.pop(0, 1))) == [0xED]
+    t_scan = b.cycle
     yield b.host.push(0, [0xFA, 0x1C, 0xF0, 0x1C])      # ACK, 'A' make and break
-    yield b.wait(4 * 12 * 2 * half * 2 + 200)
+    yield b.wait(4 * 12 * 2 * half * 2 + 4 * 10 * half + 400)
     assert rx[1:] == [(v, True, True) for v in (0xFA, 0x1C, 0xF0, 0x1C)], rx
+    b.judge("ps2", {"CLK": "uio0", "DATA": "uio1"}, "ps2:clk=CLK:data=DATA", "ps2", t0=t_scan, expect= [f"Data: {v:02x}" for v in (0xFA, 0x1C, 0xF0, 0x1C)],
+            pattern=r"^ps2-1: (.*)$")
 
 
 # ------------------------------------------------------------------ servo PWM
@@ -858,7 +884,7 @@ def dali(b):
     tx, txs = src("dali_tx.setl", 0)
     rx, rxs = src("dali_rx.setl", 16, **{".pin bus ui0": ".pin bus uo0"})
     yield b.host.load_image({**tx, **rx})
-    half = 12
+    half = 48
     yield b.host.config_lane(0, start=txs["dali_tx"], ta=half - 1, tb=4 * half - 1, msb=True,
                              outmap=["uo0"])
     yield b.host.config_lane(1, start=rxs["dali_rx"], ta=half - 1, tb=half // 2 - 1, msb=True)
@@ -873,6 +899,8 @@ def dali(b):
         assert got == frame, (got, frame)
         yield b.host.clear_event(1)
     # independent: bit values are the second-half levels after the start bit
+    b.judge("dali", {"DALI": "uo0"}, "dali:dali=DALI", "dali",
+            ["Raw data: FF", "Raw data: 05", "Command: 5 (Recall Maximum Level)", "Reply: 3C"], unit="us", ns_per_cycle=416667 / (2 * half), t0=t0, pattern=r"^dali-1: (.*)$")
     w = pd.Wave(b.la.edges("uo0", t0))
     lows = w.pulses(0)
     assert lows and lows[0][1] in (2 * half, 4 * half), lows[:3]
@@ -974,6 +1002,11 @@ def usb_device(b):
     h = b.spawn(enumerate_(), "usbhost")
     yield b.until(b.done(h), 600_000, "USB enumeration")
     dev, conf, s0, s2 = descs
+    # (sigrok's usb_request decoder stops at the STALL a full-speed device must
+    # send for the device-qualifier request, so the check ends at the strings)
+    b.judge("usb", {"DP": "uio0", "DM": "uio1"},
+            "usb_signalling:dp=DP:dm=DM:signalling=full-speed,usb_packet,usb_request",
+            "usb_request", ["SETUP out: [ 00 05 17 00", "SETUP in: [ 80 06 00 01 00 00 12 00 ][ " + " ".join(f"{v:02X}" for v in dev) + " ]", "SETUP in: [ 80 06 00 02 00 00 09 00 ][ " + " ".join(f"{v:02X}" for v in conf[:9]) + " ]", "SETUP in: [ 80 06 00 02 00 00 12 00 ][ " + " ".join(f"{v:02X}" for v in conf) + " ]", "SETUP in: [ 80 06 00 03 09 04 FF 00 ][ " + " ".join(f"{v:02X}" for v in s0) + " ]", "SETUP in: [ 80 06 02 03 09 04 FF 00 ][ " + " ".join(f"{v:02X}" for v in s2) + " ]"], ns_per_cycle=1000 / 48, pattern=r"^usb_request-1: (.*)$")
     assert res["dev64"] == list(dev), res["dev64"]
     assert res["setaddr"] is True
     assert res["dev18"] == list(dev)
@@ -1010,6 +1043,8 @@ def smbus_pec(b):
     yield b.until(lambda: log, 20000, "the write")
     w = log[-1][1]
     assert w[:4] == [A << 1, 0x21, 0xCD, 0xAB] and w[4] == pd.crc8_smbus(w[:4]), [hex(x) for x in w]
+    b.judge("i2c_smbus", {"SCL": "uio0", "SDA": "uio1"}, "i2c:scl=SCL:sda=SDA",
+            "i2c=address-write:data-write", ["Address write: 16", "Data write: 21", "Data write: CD", "Data write: AB", f"Data write: {w[4]:02X}"], pattern=r"^i2c-1: (.*)$")
     yield b.host.push(0, [(A << 1) | 1, 0, 0])            # Receive two bytes and the PEC
     yield b.until(lambda: len(log) >= 2, 20000, "the read")
     yield b.wait(200)
@@ -1110,6 +1145,8 @@ def ir_rc5(b):
         out.append(((r[0] << 5) | ((r[1] >> 1) & 0x1F), v & 0x1FFF))
     assert all(a == w for a, w in out), out
     dec = pd.rc5_decode(b.la.edges("uo0", t0), 2 * half, active=0)
+    b.judge("ir_rc5", {"IR": "uo0"}, "ir_rc5:ir=IR", "ir_rc5=address:command",
+            ["Address: 5 ", "Command: 53 ", "Address: 31 ", "Command: 0 "], unit="us", ns_per_cycle=889000 / (2 * half), t0=t0, pattern=r"^ir_rc5-1: (.*)$")
     assert dec == [((s1 << 13) | (s2 << 12) | (tg << 11) | (a << 6) | c) for s1, s2, tg, a, c in frames], dec
 
 
@@ -1154,6 +1191,8 @@ def can_node(b):
         want = can.rx_bytes(ident, data)
         assert [got[0] & 7] + got[1:] == want, ([hex(x) for x in got], [hex(x) for x in want])
     # a testbench node sends a frame with a bad CRC: no ACK, receiver event
+    b.judge("can", {"CAN": "uio0"}, f"can:can_rx=CAN:nominal_bitrate={1_000_000_000 // (2 * BIT)}",
+            "can=id:data", ["Identifier: 240 (0xf0)", "Data byte 0: 0x00", "Data byte 1: 0xff", "Identifier: 2047 (0x7ff)", "Identifier: 291 (0x123)"] + [f"Data byte {k}: {v:#04x}" for k, v in enumerate([0x55, 0xAA, 1, 2, 3, 4, 5, 6])], pattern=r"^can-1: (.*)$")
     bits = can.wire_bits(0x456, [0x12], bad_crc=True)
     acked = []
 
@@ -1281,6 +1320,8 @@ def usb_pd(b):
     yield b.wait((64 + 20 + 5 * len(raw) * 2 + 10) * 2 * half * 2)
     yield b.host.write_reg(isa.G_HFLAG, 0)
     pre, syms = pd.pd_decode(b.la.edges("uo0", t0), 4 * half)
+    b.judge("usb_pd", {"CC": "uo0"}, "usb_power_delivery:cc1=CC", "usb_power_delivery",
+            ["Request"], ns_per_cycle=3333.3 / (4 * half), t0=t0, pattern=r"^usb_power_delivery-1: (.*)$", tail_ns=3_000_000)
     assert pre == [k & 1 for k in range(64)], pre
     assert syms[:4] == ["S1", "S1", "S1", "S2"] and syms[-1] == "EOP", syms
     nib = syms[4:-1]
@@ -1422,6 +1463,8 @@ def qi(b):
     yield b.host.push(0, pkt)
     yield b.wait((20 + 11 * len(pkt) + 4) * 2 * half * 2)
     pre, got, ok = pd.qi_decode(b.la.edges("uo0", t0), 2 * half)
+    b.judge("qi", {"Q": "uo0"}, "qi:qi=Q", "qi", ["03", "f6", "f5"], unit="us", ns_per_cycle=500000 / (4 * half),
+            t0=t0, pattern=r"^qi-1: (.*)$")
     assert pre >= 11 and got == pkt and ok, (pre, got, ok)
 
 

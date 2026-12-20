@@ -41,6 +41,11 @@ jobs:
         run: |
           python -m pytest -q test/test_protocols_model.py
 
+      - name: Protocol waveforms judged by sigrok's own decoders
+        run: |
+          sudo apt-get install -y sigrok-cli
+          cd test && python sigrok_judge.py | tee sigrok.md
+
       - name: Board self-test (dry run on the golden model)
         run: |
           PYTHONPATH=tools python3 examples/selftest.py --model | tee selftest.log

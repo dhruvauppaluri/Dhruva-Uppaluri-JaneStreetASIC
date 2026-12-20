@@ -44,7 +44,8 @@ a program, not changing the silicon.
 - **Verified the same way every time.** Each protocol test drives the chip only through
   its host port and pins, checks the pins with an independent decoder or device model,
   and runs on the RTL with the golden model compared on every clock (every lane and
-  engine register): 31 directed tests, 40 protocol-library tests, constrained-random
+  engine register): 31 directed tests, 40 protocol-library tests (also run on the IHP
+  SRAM models, and 20 of their waveforms judged by sigrok's own decoders), constrained-random
   co-simulation (16 seeds, about 2 million clocks, zero mismatches), and formal proofs
   that the barrel never stalls a lane.
 - **It fits.** The full Tiny Tapeout flow completes in the 8×4 tile: zero DRC errors
@@ -60,7 +61,11 @@ The chip has not been fabricated; nothing here has run on silicon yet. The
 
 | | |
 |-|-|
+| **Judges: start here** (five minutes, in the competition's order) | [docs/SUBMISSION.md](docs/SUBMISSION.md) |
 | Protocol library (every program, its size, its tests) | [docs/PROTOCOLS.md](docs/PROTOCOLS.md) |
+| Waveforms judged by sigrok's own decoders | [docs/SIGROK.md](docs/SIGROK.md) |
+| Instruction-set coverage of the library | [docs/COVERAGE.md](docs/COVERAGE.md) |
+| How it compares with the other entries | [docs/COMPETITION.md](docs/COMPETITION.md) |
 | Why this design, and the field it competes in | [docs/SETL2.md](docs/SETL2.md) |
 | Architecture and the state-record format | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
 | Add a protocol in 15 minutes | [docs/TUTORIAL.md](docs/TUTORIAL.md) |

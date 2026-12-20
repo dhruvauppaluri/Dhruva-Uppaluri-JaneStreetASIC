@@ -796,11 +796,12 @@ def hdlc_decode(edges, bit, nrzi=False, idle=1):
 
 
 # ------------------------------------------------------------------ PS/2
-def ps2_host(b, clk, dat, who, rx, cmd=None, U=1):
+def ps2_host(b, clk, dat, who, rx, cmd=None, U=1, inhibit=0):
     """A PS/2 host BFM on uio[clk]/uio[dat]: collects device frames (sampled on
     CLK falling edges) into `rx` as (byte, parity_ok, stop_ok); if `cmd` is a
     byte it first sends it (request to send, bits changed while CLK is low)
-    and records the device's ACK as ('ack', bit)."""
+    and records the device's ACK as ('ack', bit).  inhibit > 0: after each
+    received byte the host holds CLK low that many clocks (host inhibit)."""
     P = b.pins
     lc, ld = f"uio{clk}", f"uio{dat}"
     if cmd is not None:
@@ -828,6 +829,12 @@ def ps2_host(b, clk, dat, who, rx, cmd=None, U=1):
             frame.append(P.line(ld))
         v = sum(frame[1 + i] << i for i in range(8))
         rx.append((v, (sum(frame[1:10]) & 1) == 1, frame[10] == 1 and frame[0] == 0))
+        if inhibit:
+            yield lambda: P.line(lc) == 1
+            yield inhibit // 4                          # the clock is high a while first
+            P.drive(clk, 0, who)
+            yield inhibit
+            P.drive(clk, 1, who)
 
 
 # ------------------------------------------------------------------ HX711

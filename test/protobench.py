@@ -170,6 +170,41 @@ class Bench:
     def done(self, *hs):
         return lambda: all(h.done for h in hs)
 
+    def judge(self, name, signals, decoder, ann, expect, ns_per_cycle=1.0, t0=0, unit="ns",
+              pattern=r"^\S+-\d+: (.*)$", tail_ns=0):
+        """Hand this test's waveform to an outside decoder (sigrok; test/sigrok_judge.py).
+        signals: {VCD name: pin}; decoder: sigrok-cli -P spec using those names;
+        ann: the -A annotation filter; expect: the values the decoder must report,
+        in order (strings); pattern: how to pull a value out of each output line.
+        Only active when SPLICE_JUDGE names a directory (on the model backend)."""
+        import json
+        d = os.environ.get("SPLICE_JUDGE")
+        if not d or self.backend != "model":
+            return
+        os.makedirs(d, exist_ok=True)
+        scale = {"ns": 1.0, "us": 1000.0}[unit]
+        lines = ["$timescale 1 " + unit + " $end", "$scope module splice $end"]
+        ids = {}
+        for k, n in enumerate(signals):
+            ids[n] = chr(33 + k)
+            lines.append(f"$var wire 1 {ids[n]} {n} $end")
+        lines += ["$upscope $end", "$enddefinitions $end"]
+        ev = {}
+        for n, pin in signals.items():
+            for c, v in self.la.edges(pin, t0):
+                t = round((c - t0) * ns_per_cycle / scale)
+                ev.setdefault(t, []).append(f"{v}{ids[n]}")
+        end = round(((self.cycle - t0) * ns_per_cycle + tail_ns) / scale)
+        for t in sorted(ev):
+            lines.append(f"#{t}")
+            lines += ev[t]
+        lines.append(f"#{end}")
+        with open(os.path.join(d, name + ".vcd"), "w") as f:
+            f.write("\n".join(lines) + "\n")
+        with open(os.path.join(d, name + ".json"), "w") as f:
+            json.dump({"decoder": decoder, "ann": ann, "expect": list(expect),
+                       "pattern": pattern}, f)
+
     # ---- called by the backends once per clock, after the outputs are read
     def pre_cycle(self):
         for h in self.bfms:
