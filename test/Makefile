@@ -60,6 +60,7 @@ else
 COCOTB_TEST_MODULES ?= test,test_setl2,test_random
 endif
 export SETL_MEM
+export BLIND
 export PYTHONPATH := $(PWD)/../tools:$(PWD):$(PYTHONPATH)
 
 # include cocotb's make rules to take care of the simulator setup
