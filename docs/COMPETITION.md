@@ -42,7 +42,7 @@ re-measured here.
 | protocols written **blind**, by an author who had never seen the chip | tavelarocque (34), MarcosAsh (14) | **18, in two rounds** ([blind/RESULTS.md](blind/RESULTS.md)): drawn from sigrok's catalogue by a public random beacon after each pool was committed, each written by a fresh agent from the docs alone; all 18 pass the model, sigrok and the RTL. Ahead of MarcosAsh, behind tavelarocque |
 | **catalogue completeness** (68 of 68) | tavelarocque | 50 of sigrok's decoders now judge 62 waveforms (from 20); the rest of the pin-level catalogue is the next draw's pool |
 | **machine-checked equivalence** of the RTL to the ISA (Lean, SAT) | Wirelingo, tavelarocque | started: Yosys proves 3,607 of 6,852 register-by-register correspondence points between the routed netlist and the RTL ([formal/equiv](../formal/equiv/README.md)); the latch-based configuration registers are open. RTL-to-ISA rests on the golden model in lockstep on every clock of every test and 80 random seeds |
-| a **live demo** (web lab, video, FPGA board) | Wirelingo, MarcosAsh | **done**: a browser playground runs the golden model in the page ([playground](playground/index.html)); a video of USB enumeration is still to do |
+| a **live demo** (web lab, video, FPGA board) | Wirelingo, MarcosAsh | **done**: a browser playground runs the golden model in the page ([playground](https://dhruvauppaluri.github.io/Dhruva-Uppaluri-JaneStreetASIC/playground/)); a video of USB enumeration is still to do |
 | more programs | Wirelingo (96), tavelarocque (113) | the library grows by programs, not silicon: 102 today |
 
 ## Sources

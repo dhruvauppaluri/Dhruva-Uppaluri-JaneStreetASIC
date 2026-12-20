@@ -63,7 +63,7 @@ a program, not changing the silicon.
 - **Timing you can read off a listing.** `python3 -m setl.asm prog.setl -t` prints every
   state's exact duration, read off its 64-bit record (ticks, clocks and time at a given clock),
   and `--path` totals a bit or a frame; a test checks the listing against the model to the clock.
-- **Try it in a browser.** The [playground](docs/playground/index.html) runs the golden model in
+- **Try it in a browser.** The [playground](https://dhruvauppaluri.github.io/Dhruva-Uppaluri-JaneStreetASIC/playground/) ([source](docs/playground/index.html)) runs the golden model in
   the page (Pyodide): pick a protocol, edit its state graph, data or timers, and see the pins, an
   independent decode and the timing listing.
 - **It fits.** The full Tiny Tapeout flow completes in the 8×4 tile: zero DRC errors
@@ -83,7 +83,7 @@ The chip has not been fabricated; nothing here has run on silicon yet. The
 | Protocol library (every program, its size, its tests) | [docs/PROTOCOLS.md](docs/PROTOCOLS.md) |
 | Waveforms judged by sigrok's own decoders | [docs/SIGROK.md](docs/SIGROK.md) |
 | Blind trial: 18 protocols written from the documents alone | [docs/blind/RESULTS.md](docs/blind/RESULTS.md) |
-| **Playground: run the chip's model in your browser** | [docs/playground/index.html](docs/playground/index.html) |
+| **Playground: run the chip's model in your browser** | [dhruvauppaluri.github.io/Dhruva-Uppaluri-JaneStreetASIC/playground/](https://dhruvauppaluri.github.io/Dhruva-Uppaluri-JaneStreetASIC/playground/) |
 | Stress: tolerance to clock error, eight protocols at once | [docs/STRESS.md](docs/STRESS.md) |
 | Instruction-set coverage of the library | [docs/COVERAGE.md](docs/COVERAGE.md) |
 | How it compares with the other entries | [docs/COMPETITION.md](docs/COMPETITION.md) |

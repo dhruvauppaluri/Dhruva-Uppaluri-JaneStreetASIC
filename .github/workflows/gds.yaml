@@ -70,4 +70,14 @@ jobs:
       pages: write # to deploy to Pages
       id-token: write # to verify the deployment originates from an appropriate source
     steps:
+      # The viewer action publishes whatever is in gh-pages/ next to the layout,
+      # so the browser playground (docs/playground) goes to <pages>/playground/.
+      - name: Checkout repo
+        uses: actions/checkout@v6
+        with:
+          sparse-checkout: docs/playground
+      - name: Add the playground to the site
+        run: |
+          mkdir -p gh-pages/playground
+          cp docs/playground/index.html gh-pages/playground/index.html
       - uses: TinyTapeout/tt-gds-action/viewer@ttihp27a
