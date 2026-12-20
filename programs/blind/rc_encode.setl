@@ -1,0 +1,37 @@
+; rc_encode: a PT2262 / HX2262 / SC5262 remote-control encoder on one light lane.
+;
+; A code word is 12 tri-state pins (A0..A11/D0) and a sync bit.  With a = the
+; pulse unit (4 oscillator clocks on a PT2262):
+;   pulse cycle S = 1a high, 3a low      pulse cycle L = 3a high, 1a low
+;   trit 0 = S S     trit 1 = L L     trit f (floating) = S L
+;   sync   = 1a high, 31a low
+; Words repeat for as long as TE (ui0, active low, as on the PT2262) is held;
+; when TE is released the word in flight is finished, sync included.
+;
+; Tape (page PBASE): 12 bytes, one per pin, A0 first.  Bit 7 = first pulse
+; cycle is L, bit 6 = second pulse cycle is L:  0 -> 0x00, 1 -> 0xC0, f -> 0x40.
+; Registers: CTRL msb=1, TA = a-1 ticks, TB = 2a-1 ticks.  Slot 0 = DOUT
+; (OUTINIT 0: the line idles low).  Every edge lies on the a grid exactly.
+.pin TE ui0
+.in TE
+
+rc_encode:
+rc_idle:  set 0=0 ptr clr wait !pin                    goto rc_se1      ; TE pressed?
+; ---- first pulse cycle of a trit (SR bit 7)
+rc_ahi:   set 0=1 timer=TA wait timer                  if bit goto rc_ahl else rc_al3
+rc_ahl:   timer=TB wait timer                          goto rc_al1      ; long high: 3a
+rc_al1:   set 0=0 shift timer=TA wait timer            goto rc_bhi      ; low 1a
+rc_al3:   set 0=0 shift timer=TA wait timer            goto rc_al3b
+rc_al3b:  timer=TB wait timer                          goto rc_bhi      ; low 3a
+; ---- second pulse cycle (old SR bit 6); the next pin's byte is read meanwhile
+rc_bhi:   set 0=1 dec timer=TA wait timer              if bit goto rc_bhl else rc_bl3
+rc_bhl:   timer=TB wait timer                          goto rc_bl1
+rc_bl1:   set 0=0 tape rd timer=TA wait timer          if cnt0 goto rc_sync else rc_ahi
+rc_bl3:   set 0=0 tape rd timer=TA wait timer          goto rc_bl3b
+rc_bl3b:  timer=TB wait timer                          if cnt0 goto rc_sync else rc_ahi
+; ---- sync bit: 1a high, 31a low = 1a + 13 x 2a + 2a + 2a; the next word is set up inside it
+rc_sync:  set 0=1 ptr clr timer=TA wait timer          goto rc_slo
+rc_slo:   set 0=0 cnt=13 timer=TA wait timer           goto rc_sloop
+rc_sloop: dec timer=TB wait timer                      if cnt0 goto rc_se1 else rc_sloop
+rc_se1:   tape rd timer=TB wait timer                  goto rc_se2      ; SR <- A0's byte
+rc_se2:   cnt=12 timer=TB wait timer                   if pin goto rc_idle else rc_ahi

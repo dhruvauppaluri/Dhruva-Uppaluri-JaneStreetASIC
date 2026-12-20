@@ -1,0 +1,14 @@
+; EM4100 read-only RFID tag (125 kHz, RF/64, Manchester), lane 0 + its bit engine.
+;
+; The 64-bit frame (9 header ones, 10 rows of 4 data bits + even row parity,
+; 4 column parities, stop bit 0) sits on the tape as 8 bytes, MSB first, at
+; PBASE:00.  The tag repeats it forever, as a real tag does while it is in the
+; field.  The bit engine does the Manchester coding at the line rate
+; (BE_CTRL = EN | Manchester, BE_PER = one bit - 1 in clocks); the graph only
+; feeds it bytes.  Lane CTRL: MSB-first.  Slot 0 is the modulation output.
+.lane em4100
+em_frame: cnt=8                                   ; 8 bytes = 64 bits
+em_ptr:   ptr clr                                 ; PTR <- PBASE:00
+em_rd:    tape rd dec                             ; SR <- tape[PTR++] (ready next tick)
+em_wait:  in brdy wait pin                        ; holding register free
+em_ser:   ser raw          if cnt0 goto em_frame else em_rd

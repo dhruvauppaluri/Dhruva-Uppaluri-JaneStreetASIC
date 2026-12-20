@@ -1490,3 +1490,116 @@ def bridge_uart_i2c(b):
     h = b.spawn(pd.uart_send(lambda v: b.pins.set_ui(0, v), 2 * bit, msg))
     yield b.until(lambda: log, 40000, "the I2C write")
     assert log[0] == ("w", msg), log
+
+
+# ------------------------------------------------------------------ stress: eight at once
+@protocol
+def eight_at_once(b):
+    """Eight different protocols at the same time, one per lane, on the 8-slot
+    barrel, with the host polling and writing the tape throughout: parity UART
+    out (lane 0), UART in (1), NEC (2), Wiegand (3), DMX512 from the tape (4),
+    a servo (5), DCC (6) and a quadrature encoder (7).  Every output is
+    decoded independently afterwards."""
+    from setl.host import dmx_residue
+    from setl import can  # noqa: F401
+    progs = [("uart_tx_par.setl", {}), ("uart_rx.setl", {}), ("nec_tx.setl", {}),
+             ("wiegand_tx.setl", {}), ("dmx_tx.setl", {}),
+             ("servo_pwm.setl", {".const U 95": ".const U 1"}), ("dcc_tx.setl", {}),
+             ("quad_enc.setl", {})]
+    image, syms, org = {}, [], 0
+    for name, sub in progs:
+        img, s = src(name, org, **sub)
+        image.update(img)
+        syms.append(s)
+        org += len(img) + 2
+    yield b.host.load_image(image)
+    yield b.host.set_lanes(8)                    # one tick = 8 clocks
+    T = 8
+    N = 24
+    frame = bytes([0] + [(17 * k + 5) & 0xFF for k in range(N)])
+    yield b.host.write_tape(0x400, frame)
+    C = isa.CTRL_CRC
+    cfg = [
+        (0, dict(start=syms[0]["uart_tx_par"], ta=5, outmap=["uo0"], ctrl=C)),
+        (1, dict(start=syms[1]["uart_rx"], ta=5, tb=round(1.5 * 6) - 2)),
+        (2, dict(start=syms[2]["nec_tx"], ta=7, tb=23, outmap=["uo1"], outinit=0)),
+        (3, dict(start=syms[3]["wiegand_tx"], ta=2, tb=9, msb=True, outmap=["uo2", "uo3"],
+                 ctrl=C | isa.CTRL_CRC_IN)),
+        (4, dict(start=syms[4]["dmx_tx"], ta=3, tb=99, outmap=["uo4"], ctrl=C | isa.CTRL_CRC_IN)),
+        (5, dict(start=syms[5]["servo_pwm"], ta=19, tb=60, outmap=["uo5"])),
+        (6, dict(start=syms[6]["dcc_tx"], ta=5, tb=9, msb=True, outmap=["uo6", "uio0"],
+                 ctrl=C | isa.CTRL_CRC_LEFT)),
+        (7, dict(start=syms[7]["q00"], ta=3, msb=True, outmap=["uio1", "uio2"], outinit=0,
+                 match=0, mask=0x7F)),
+    ]
+    for lane, kw in cfg:
+        yield b.host.config_lane(lane, **kw)
+    yield b.host.config_crc(0, poly=1, init=0)
+    yield b.host.config_crc(3, poly=0x0080, init=1, residue=1)
+    yield b.host.config_crc(4, poly=0xB400, init=0xACE1, residue=dmx_residue(N))
+    yield b.host.config_tape(4, pbase=4)
+    yield b.host.config_crc(6, poly=0x0100, init=0)
+    b.pins.set_ui(0, 1)
+    t0 = b.cycle
+    yield b.host.run_all(0xFF)
+    # inputs and outputs, all at once
+    uart_in = [0x42, 0x99, 0x00, 0xFF]
+    h = b.spawn(pd.uart_send(lambda v: b.pins.set_ui(0, v), 6 * T, uart_in))
+    yield b.host.push(0, [0x31, 0x32, 0x33])
+    yield b.host.push(2, [0x04, 0xFB, 0x18, 0xE7])
+    wbits = pd.wiegand26(5, 1234)
+    wpad = wbits + [0] * 6
+    wdata = [sum(wpad[8 * k + i] << (7 - i) for i in range(8)) for k in range(4)]
+    yield b.host.push(3, [26] + wdata[:3])
+    yield b.host.push(5, [100])
+    yield b.host.push(6, [0x03, 0x3F, 0x9A])
+    yield b.host.push(7, [20])
+    junk = random.Random(8)
+    for k in range(6):                          # host traffic while every lane runs
+        yield b.host.write_tape(0x100 + 16 * k, bytes(junk.randrange(256) for _ in range(16)))
+        yield b.host.status(k & 7)
+        yield b.wait(2000)
+    yield b.host.push(3, wdata[3:])
+    yield b.host.push(7, [0x80 | 8])
+    yield b.wait(60000)
+    # ---- decode everything ----
+    ub = 6 * T
+    got = pd.uart_decode(b.la.edges("uo0", t0), ub, par="even")
+    assert [g[1] for g in got] == [0x31, 0x32, 0x33] and all(g[2] for g in got), got
+    st = yield b.host.status(1)
+    assert list((yield b.host.pop(1, st["rx"]))) == uart_in
+    assert pd.nec_decode(b.la.edges("uo1", t0), 8 * T)[0] == [0x04, 0xFB, 0x18, 0xE7]
+    wg = pd.wiegand_decode(b.la.edges("uo2", t0), b.la.edges("uo3", t0))
+    assert [g[1] for g in wg] == wbits, wg
+    fr = pd.dmx_decode(b.la.edges("uo4", t0), 4 * T, t0=t0)
+    assert fr and fr[0][0] == 0 and bytes(fr[0][1]) == frame[1:], fr[:1]
+    highs = sorted({round((n / T - 20 - 2) / 2) for s0, n in pd.Wave(b.la.edges("uo5", t0)).pulses(1)})
+    assert 100 in highs, highs
+    pk = pd.dcc_decode(b.la.edges("uo6", t0), 6 * T, 10 * T)
+    assert pk and pk[0][1] == [0x03, 0x3F, 0x9A] and pk[0][2], pk
+    A, B = pd.Wave(b.la.edges("uio1", t0)), pd.Wave(b.la.edges("uio2", t0))
+    order = [(0, 0), (1, 0), (1, 1), (0, 1)]
+    st_, n = (0, 0), 0
+    for t in sorted(set(A.t[1:] + B.t[1:])):
+        nx = (A.at(t), B.at(t))
+        d = (order.index(nx) - order.index(st_)) % 4
+        n += 1 if d == 1 else -1
+        st_ = nx
+    assert n == 20 - 8, n
+
+
+# ------------------------------------------------------------------ the blind trial
+# Protocols written blind (docs/blind/): each test/blind_<name>.py is the
+# author's own file, unchanged; registering it here puts it in every run
+# (model, RTL lockstep, IHP SRAM models, gate level, sigrok).
+def _load_blind():
+    import glob
+    import importlib
+    import os
+    for f in sorted(glob.glob(os.path.join(os.path.dirname(__file__), "blind_*.py"))):
+        mod = importlib.import_module(os.path.basename(f)[:-3])
+        for n, fn in mod.TESTS.items():
+            TESTS["blind_" + n] = fn
+
+
+_load_blind()

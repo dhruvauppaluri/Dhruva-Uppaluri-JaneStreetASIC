@@ -1,0 +1,131 @@
+; Dallas/Maxim DS1307 real-time clock, as an I2C target at 0x68, on two lanes.
+;
+; Lane 0 (`ds1307`): the I2C target.  SCL and SDA are uio pins read through
+; the input vector; SDA is driven through output slot 0 mapped open-drain.
+; The 64-byte register file (time/date 0x00-0x06, control 0x07, RAM
+; 0x08-0x3F) is tape page PBASE.  A write sets the register pointer (masked
+; to 6 bits through the LBASE table) and stores bytes at it with
+; auto-increment; a read serves bytes from it (current-address reads work).
+; Host config: msb=1, MATCH=0xD0, MASK=0xFE, OMAP0 = SDA open-drain,
+; LBASE page: x -> x & 0x3F.
+;
+; Lane 1 (`rtc`): the clock.  Each half second (TA+1 ticks, exact: the timer
+; runs while the work is done) it drives SQW/OUT (slot 0) from the control
+; register (SQWE: 1 Hz square wave, else the OUT bit), and at each falling
+; edge of the square wave counts the BCD seconds -> minutes -> hours (24 h)
+; unless CH (seconds bit 7) halts the clock.  LBASE page = BCD increment
+; table (0x59 -> 0x80, the carry marker).  Host config: msb=1, PBASE = the
+; register page, MATCH=0x23, MASK=0xFF.
+
+.pin SCL uio2
+.pin SDA uio3
+.pin FL  flag0
+
+.lane ds1307
+; ---------------------------------------------------------------- idle
+; a START is SDA high -> low while SCL is high
+idle:    in SDA  wait pin                          goto idle_h
+idle_h:  in SDA  wait !pin                         goto idle_c
+idle_c:  in SCL                                    if pin goto start else idle
+start:   0=1 flag clr cnt=8  in SCL wait !pin  goto a_low
+
+; ---------------------------------------------------------------- address byte
+; sample SDA on SCL high; while SCL stays high, an SDA change is START/STOP
+a_low:   in SCL wait pin                           goto a_smp
+a_smp:   in SDA shift dec                          if pin goto a_h1 else a_h0
+a_h1:    in SCL                                    if !pin goto a_n1 else a_c1
+a_c1:    in SDA                                    if pin goto a_h1 else a_v1
+a_v1:    in SCL                                    if pin goto start else a_n1
+a_h0:    in SCL                                    if !pin goto a_n0 else a_c0
+a_c0:    in SDA                                    if !pin goto a_h0 else a_v0
+a_v0:    in SCL                                    if pin goto idle else a_n0
+a_n1:                                              if cnt0 goto a_rd else a_low
+a_n0:                                              if cnt0 goto a_wr else a_low
+a_rd:                                              if match goto r_ack else idle
+a_wr:                                              if match goto w_ack else idle
+
+; ---------------------------------------------------------------- write
+w_ack:   0=0 in SCL wait pin                       goto w_ack1     ; ACK
+w_ack1:  in SCL wait !pin                          goto w_rel
+w_rel:   0=1 cnt=8                                 goto d_low
+d_low:   in SCL wait pin                           goto d_smp
+d_smp:   in SDA shift dec                          if pin goto d_h1 else d_h0
+d_h1:    in SCL                                    if !pin goto d_n else d_c1
+d_c1:    in SDA                                    if pin goto d_h1 else d_v1
+d_v1:    in SCL                                    if pin goto start else d_n
+d_h0:    in SCL                                    if !pin goto d_n else d_c0
+d_c0:    in SDA                                    if !pin goto d_h0 else d_v0
+d_v0:    in SCL                                    if pin goto idle else d_n
+d_n:                                               if cnt0 goto d_done else d_low
+d_done:  in FL                                     if pin goto d_data else d_ptr
+d_ptr:   0=0 tape lut                                                  ; reg & 0x3F
+d_ptr2:  ptr sr flag set  in SCL wait pin          goto w_ack1
+d_data:  0=0 tape wr in SCL wait pin               goto w_ack1
+
+; ---------------------------------------------------------------- read
+r_ack:   0=0 tape rd in SCL wait pin               goto r_ack1     ; ACK, fetch
+r_ack1:  cnt=8 in SCL wait !pin                    goto t_bit
+t_bit:   out 0 shift dec in SCL wait pin           goto t_hi
+t_hi:    in SCL wait !pin                          if cnt0 goto t_ack else t_bit
+t_ack:   0=1 in SCL wait pin                       goto t_as       ; release
+t_as:    in SDA                                    if pin goto idle else t_ok   ; NACK: done
+t_ok:    tape rd in SCL wait !pin                  goto t_cnt
+t_cnt:   cnt=8                                     goto t_bit
+
+.lane rtc
+; ---------------------------------------------------------------- half A
+A_1:     0=1 timer=TA ld 7                         goto dA
+A_0:     0=0 timer=TA ld 7                         goto dA
+dA:      ptr sr
+         tape rd                                   ; control register
+dA3:                                               if bit goto dA4 else wA0  ; OUT=0
+dA4:     shift
+         shift
+         shift                                     if bit goto wA0 else wA1  ; SQWE
+wA0:     wait timer                                goto B_0
+wA1:     wait timer                                goto B_1
+
+; ---------------------------------------------------------------- half B
+B_0:     0=0 timer=TA                              goto tick
+B_1:     0=1 timer=TA                              goto tick
+tick:    ptr clr
+         tape rd                                   ; seconds
+t_s:                                               if bit goto dB else t_s1  ; CH
+t_s1:    tape lut
+t_s2:    ptr clr                                   if bit goto t_sc else t_sw
+t_sw:    tape wr                                   goto dB
+t_sc:    ld 0
+         tape wr                                   ; seconds = 00, PTR = 1
+         tape rd                                   ; minutes
+         tape lut
+t_m:     cnt sr                                    if bit goto t_mc else t_mw
+t_mw:    ld 1
+         ptr sr
+         sr cnt
+         tape wr                                   goto dB
+t_mc:    ld 1
+         ptr sr
+         ld 0
+         tape wr                                   ; minutes = 00, PTR = 2
+         tape rd                                   ; hours
+t_h:                                               if match goto t_hz else t_hl
+t_hl:    tape lut
+         cnt sr
+         ld 2
+         ptr sr
+         sr cnt
+         tape wr                                   goto dB
+t_hz:    ld 2
+         ptr sr
+         ld 0
+         tape wr                                   goto dB
+
+dB:      ld 7
+         ptr sr
+         tape rd
+dB3:                                               if bit goto wB1 else dB4  ; OUT=1
+dB4:     shift
+         shift
+         shift                                     if bit goto wB1 else wB0  ; SQWE
+wB1:     wait timer                                goto A_1
+wB0:     wait timer                                goto A_0

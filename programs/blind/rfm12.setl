@@ -1,0 +1,87 @@
+; HopeRF RFM12 FSK transceiver, emulated: the chip is the radio module.
+;
+; Lane 0 (msb-first): the RFM12 control port, an SPI target (mode 0) taking
+; 16-bit commands on nSEL/SCK/SDI and answering on SDO (tri-stated while
+; nSEL is high).  Every command is logged to the tape (PTR, page PBASE).
+;   0000  status read: SDO = status high byte (FFIT, POR, FFEM from the FIFO
+;         state and the lane flag), then the low byte; clears POR
+;   B0xx  receiver FIFO read: SDO byte 2 = next received byte (TX FIFO pop)
+;   B8xx  transmit register write: the byte goes to the RX FIFO (the "air")
+;   CAxx  FIFO and reset mode: ff = 0 (bit 1) clears the receiver FIFO
+;   other commands: logged (configuration, power, data rate, ...)
+; Status high byte is shifted out from the first SCK edge, as on the real
+; part (it is formed in SR while nSEL is high).  Slot 2 is nIRQ: low while
+; the receiver FIFO holds data or the power-on reset is not yet read.
+; Command classes come from a 256-byte lookup table on tape page LBASE:
+;   0x80 status, 0x40 FIFO read, 0x20 TX write, 0x10 FIFO/reset mode.
+; Slots: 0 SDO data, 1 SDO enable (tri-state), 2 nIRQ.
+; Lane 0: MATCH = 0x00, MASK = 0x02 (CA command with ff clear).
+;
+; Lane 1 (msb-first): the receiver.  Its bit engine (NRZ RX, HUNT for 0x2D,
+; IDLE end of frame) hunts the first synchron byte; the state graph checks
+; the second (MATCH = 0xD4) and then puts every byte in the RX FIFO, which
+; is linked to lane 0's TX FIFO (= the RFM12 receiver FIFO).  At the end of
+; a frame (line idle) or on a bad second byte it re-arms the hunt.
+
+.pin SCK ui0
+.pin SDI ui1
+.pin NSEL ui2
+
+.lane rfm12
+idle:    set 1=0                       if txready goto i_rx else i_em
+i_rx:    in flag0                      if pin goto i_rx1 else i_rx0
+i_rx1:   ld 0x80 set 2=0               goto i_cs      ; FFIT
+i_rx0:   ld 0xC0 set 2=0               goto i_cs      ; FFIT | POR
+i_em:    in flag0                      if pin goto i_em1 else i_em0
+i_em1:   ld 0x02 set 2=1               goto i_cs      ; FFEM
+i_em0:   ld 0x42 set 2=0               goto i_cs      ; POR | FFEM
+i_cs:    in NSEL                       if pin goto idle else sel
+sel:     set 1=1 cnt=8                 goto a_hi
+; command byte 1 (SDO: status high byte)
+a_hi:    in SCK out 0 wait pin         goto a_sh
+a_sh:    in SDI shift dec              if cnt0 goto a_log else a_lo
+a_lo:    in SCK wait !pin              goto a_hi
+a_log:   tape wr
+c0:      tape lut
+c1:                                    if bit goto r_st else c2
+c2:      shift                         if bit goto r_ff else c3
+c3:      shift                         if bit goto r_tx else c4
+c4:      shift                         if bit goto r_ca else r_oth
+r_st:    ld 0x00 flag set              goto b_lo0     ; status low byte; POR read
+r_ff:                                  if txready goto r_ffp else r_oth
+r_ffp:   pop                           goto b_lo0
+r_oth:   ld 0x00                       goto b_lo0
+r_tx:    ld 0x00                       goto t_lo0
+r_ca:    ld 0x00                       goto k_lo0
+; command byte 2: plain (status low / FIFO data / parameters)
+b_lo0:   in SCK cnt=8 wait !pin        goto b_hi
+b_hi:    in SCK out 0 wait pin
+b_sh:    in SDI shift dec              if cnt0 goto b_log else b_lo
+b_lo:    in SCK wait !pin              goto b_hi
+b_log:   tape wr                       goto c_end
+; command byte 2 of B8xx: the transmitted byte
+t_lo0:   in SCK cnt=8 wait !pin        goto t_hi
+t_hi:    in SCK out 0 wait pin
+t_sh:    in SDI shift dec              if cnt0 goto t_log else t_lo
+t_lo:    in SCK wait !pin              goto t_hi
+t_log:   tape wr
+t_push:  push                          goto c_end
+; command byte 2 of CAxx: ff = 0 clears the receiver FIFO
+k_lo0:   in SCK cnt=8 wait !pin        goto k_hi
+k_hi:    in SCK out 0 wait pin
+k_sh:    in SDI shift dec              if cnt0 goto k_log else k_lo
+k_lo:    in SCK wait !pin              goto k_hi
+k_log:   tape wr                       if match goto fl else c_end
+fl:                                    if txready goto fl_pop else c_end
+fl_pop:  pop                           goto fl
+c_end:   in NSEL wait pin              goto idle
+
+.lane radio
+rx_w:    in brdy                       if pin goto rx_sync else rx_w2
+rx_w2:   in bend                       if pin goto rx_re else rx_w
+rx_sync: des                           if match goto rx_l else rx_re
+rx_l:    in brdy                       if pin goto rx_b else rx_l2
+rx_l2:   in bend                       if pin goto rx_re else rx_l
+rx_b:    des push                      goto rx_l
+rx_re:   be off
+rx_on:   be on                         goto rx_w

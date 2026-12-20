@@ -1,0 +1,81 @@
+; Epson RTC-8564 JE/NB register file as an I2C target (address 0xA2/0xA3).
+;
+; One lane.  The 16 RTC registers live on a tape page (PBASE): the register
+; address byte sets PTR (`ptr sr`), written bytes go to tape[PTR++] (`tape wr`),
+; read bytes come from tape[PTR++] (`tape rd`), so the address auto-increments
+; exactly as on the real part, and a host can preload or read back the clock.
+;
+; Host setup (blind_rtc8564.py):  msb=1, MATCH=0xA2, MASK=0xFE,
+;   slot 0 -> SDA (open-drain, uio1); SCL is an input only (uio0).
+;
+; START / STOP are detected inside every received bit: after sampling SDA on
+; SCL high, the lane polls SCL and SDA alternately (one tick each) until SCL
+; falls; SDA moving while SCL is still high is a repeated START (1 -> 0) or a
+; STOP (0 -> 1).  The master must hold SDA for > 2 lane ticks after SCL falls
+; (I2C tHD;DAT, 300 ns at 400 kHz, is ~7 ticks at 48 MHz).
+
+.pin scl uio0
+.pin sda uio1
+
+; ---------------------------------------------------------------- bus idle
+rtc8564:
+idle:    set 0=1 in sda wait pin                     goto idle2    ; SDA high
+idle2:   in sda wait !pin                            goto idle3    ; SDA fell
+idle3:   in scl                                      if pin goto start else idle
+
+; START (or repeated START) seen: wait for SCL low, then the address byte
+start:   set 0=1 cnt=7 in scl wait !pin              goto a_lo
+
+; ---------------------------------------------------------------- address bits 1-7
+a_lo:    set 0=1 in scl wait pin                     goto a_hi
+a_hi:    in sda shift dec                            if pin goto a_w1 else a_w0
+a_w1:    in scl                                      if pin goto a_w1s else a_nx
+a_w1s:   in sda                                      if pin goto a_w1 else start
+a_w0:    in scl                                      if pin goto a_w0s else a_nx
+a_w0s:   in sda                                      if pin goto idle else a_w0
+a_nx:                                                if cnt0 goto a8_lo else a_lo
+
+; address bit 8 = R/W: the two watch loops double as the read / write split
+a8_lo:   in scl wait pin                             goto a8_hi
+a8_hi:   in sda shift                                if pin goto a8_w1 else a8_w0
+a8_w1:   in scl                                      if pin goto a8_w1s else a8_rd
+a8_w1s:  in sda                                      if pin goto a8_w1 else start
+a8_w0:   in scl                                      if pin goto a8_w0s else a8_wr
+a8_w0s:  in sda                                      if pin goto idle else a8_w0
+a8_rd:                                               if match goto rd_ack else idle
+a8_wr:                                               if match goto wr_ack else idle
+
+; ---------------------------------------------------------------- write: register address
+wr_ack:  set 0=0 in scl wait pin                     goto wr_ack2  ; ACK the address
+wr_ack2: cnt=8 in scl wait !pin                      goto r_lo
+
+r_lo:    set 0=1 in scl wait pin                     goto r_hi
+r_hi:    in sda shift dec                            if pin goto r_w1 else r_w0
+r_w1:    in scl                                      if pin goto r_w1s else r_nx
+r_w1s:   in sda                                      if pin goto r_w1 else start
+r_w0:    in scl                                      if pin goto r_w0s else r_nx
+r_w0s:   in sda                                      if pin goto idle else r_w0
+r_nx:                                                if cnt0 goto r_done else r_lo
+r_done:  ptr sr set 0=0 in scl wait pin              goto r_ack2   ; PTR <- register, ACK
+r_ack2:  cnt=8 in scl wait !pin                      goto d_lo
+
+; ---------------------------------------------------------------- write: data bytes
+d_lo:    set 0=1 in scl wait pin                     goto d_hi
+d_hi:    in sda shift dec                            if pin goto d_w1 else d_w0
+d_w1:    in scl                                      if pin goto d_w1s else d_nx
+d_w1s:   in sda                                      if pin goto d_w1 else start
+d_w0:    in scl                                      if pin goto d_w0s else d_nx
+d_w0s:   in sda                                      if pin goto idle else d_w0
+d_nx:                                                if cnt0 goto d_done else d_lo
+d_done:  tape wr set 0=0 in scl wait pin             goto d_ack2   ; register[PTR++] <- byte, ACK
+d_ack2:  cnt=8 in scl wait !pin                      goto d_lo
+
+; ---------------------------------------------------------------- read: data bytes
+rd_ack:  set 0=0 in scl wait pin                     goto rd_ack2  ; ACK the address
+rd_ack2: cnt=8 in scl wait !pin                      goto t_ld
+t_ld:    tape rd                                                   ; SR <- register[PTR++]
+t_bit:   out 0 shift dec in scl wait pin             goto t_hi     ; drive the bit, wait SCL high
+t_hi:    in scl wait !pin                            if cnt0 goto t_ack else t_bit
+t_ack:   set 0=1 in scl wait pin                     goto t_ackh   ; release SDA for the master's ACK
+t_ackh:  in sda                                      if pin goto idle else t_ackl   ; NACK: done
+t_ackl:  cnt=8 in scl wait !pin                      goto t_ld

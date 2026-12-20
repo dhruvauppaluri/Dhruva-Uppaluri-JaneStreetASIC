@@ -1,0 +1,77 @@
+; nRF24L01(+) SPI device: the chip answers as the radio's register interface.
+;
+; One lane, no bit engine (SPI mode 0, MSB first, slave-side bit banging).
+; Host setup (test/blind_nrf24l01.py):
+;   lane msb=1, slot 0 = MISO data, slot 1 = MISO output enable (tri-state uio pin)
+;   tape page PBASE: the register file, 8 bytes per register at reg*8
+;                    (multi-byte registers LSByte first), STATUS at 0x38,
+;                    payload FIFO (32 bytes) at 0xC0 (the unused slots 0x18-0x1B)
+;   tape page LBASE: command byte -> pointer into PBASE (read-only registers and
+;                    commands without data map to a scratch slot)
+;
+; Every transaction: MISO shifts out STATUS during the command byte.  The
+; command is classified while it arrives, by branching on MOSI at bits 7-5:
+;   0 0 0 / 0 1 1  -> read class  (R_REGISTER 0x00-1F, R_RX_PL_WID 0x60, R_RX_PAYLOAD 0x61)
+;   anything else  -> write class (W_REGISTER, W_TX_PAYLOAD(_NOACK), W_ACK_PAYLOAD,
+;                                  ACTIVATE, FLUSH_*, REUSE_TX_PL, NOP)
+; The last command bit's shift also starts the table lookup, so the first
+; read byte is on MISO 4 ticks after the 8th rising SCK edge.
+; read class:  MISO <- tape[ptr++] per byte;  write class: tape[ptr++] <- MOSI.
+; CSN high before the first bit of any byte returns the lane to idle.
+
+.pin SCK  ui0
+.pin MOSI ui1
+.pin CSN  ui2
+.const STATUS_AT 0x38
+
+.lane nrf24l01
+idle:    set 0=1,1=0 ld STATUS_AT          ; release MISO; fetch STATUS
+         ptr sr
+         tape rd
+idle_w:  in CSN wait !pin                   ; SR = STATUS; wait for CSN low
+
+; ---- command byte in, STATUS out (MISO changes after each falling SCK edge)
+c_p:     set 1=1 out 0 in SCK  if pin goto c7 else c_cs
+c_cs:    in CSN  if pin goto idle else c_p
+c7:      in MOSI shift cnt=6  if pin goto wc_lo else c6_lo        ; bit 7
+c6_lo:   in SCK wait !pin
+c6_hi:   out 0 in SCK wait pin
+c6:      in MOSI shift  if pin goto c5b_lo else c5a_lo            ; bit 6
+c5a_lo:  in SCK wait !pin
+c5a_hi:  out 0 in SCK wait pin
+c5a:     in MOSI shift cnt=4  if pin goto wc_lo else rc_lo        ; 001 W_REG / 000 R_REG
+c5b_lo:  in SCK wait !pin
+c5b_hi:  out 0 in SCK wait pin
+c5b:     in MOSI shift cnt=4  if pin goto rc_lo else wc_lo        ; 011 read / 010 ACTIVATE
+
+; read class: bits 4-1, then bit 0 with the lookup
+rc_lo:   in SCK wait !pin
+rc_hi:   out 0 in SCK wait pin
+rc_sh:   in MOSI shift dec  if cnt0 goto rc0_lo else rc_lo
+rc0_lo:  in SCK wait !pin
+rc0_hi:  out 0 in SCK wait pin
+rc0:     in MOSI shift tape lut               ; SR <- LUT[command] (next tick)
+         ptr sr
+r_rd:    tape rd                              ; SR <- tape[ptr++] (next tick)
+r_ld:    set 1=1 out 0 cnt=8 in SCK wait !pin  ; MSB on MISO at once
+r_p:     in SCK  if pin goto r_sh else r_cs
+r_cs:    in CSN  if pin goto idle else r_p
+r_sh:    in MOSI shift dec  if cnt0 goto r_rd else r_l2
+r_l2:    in SCK wait !pin
+r_hi:    out 0 in SCK wait pin  goto r_sh
+
+; write class: bits 6/4-1, then bit 0 with the lookup
+wc_lo:   in SCK wait !pin
+wc_hi:   out 0 in SCK wait pin
+wc_sh:   in MOSI shift dec  if cnt0 goto wc0_lo else wc_lo
+wc0_lo:  in SCK wait !pin
+wc0_hi:  out 0 in SCK wait pin
+wc0:     in MOSI shift tape lut
+         ptr sr
+w_ld:    cnt=8 in SCK wait !pin
+w_p:     in SCK  if pin goto w_sh else w_cs
+w_cs:    in CSN  if pin goto idle else w_p
+w_sh:    in MOSI shift dec  if cnt0 goto w_st else w_l2
+w_l2:    in SCK wait !pin
+w_hi:    in SCK wait pin  goto w_sh
+w_st:    tape wr  goto w_ld
