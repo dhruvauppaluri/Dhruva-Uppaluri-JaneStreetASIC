@@ -1,23 +1,23 @@
-# Handoff: Splice (SETL 2), physical design and protocol library (2026-12-19)
+# Physical design and maintainer notes: Splice
 
-Where SETL 2 (branch `setl-x`) stands, and what the next person (or agent)
-should do. Design and rationale: [SETL2.md](SETL2.md). The submission is now
+How Splice's layout was closed, how to rerun it, and what the next person (or agent)
+should know. Design and rationale: [DESIGN.md](DESIGN.md). The submission is now
 called **Splice** (top module `tt_um_dhruvauppaluri_splice`); the engine and
 its tools keep the SETL name.
 
 ## State in one paragraph
 
-**SETL 2 routes.** The full Tiny Tapeout flow (LibreLane 3.1.0rc1, the same
+**Splice routes.** The full Tiny Tapeout flow (LibreLane 3.1.0rc1, the same
 `tt_tool.py --harden` the GDS action runs) completes locally with zero
 detailed-routing violations, LVS clean ("Circuits match uniquely"), no
-antenna violations, and timing met at all three corners (setup +0.13 ns at
-the slow corner, hold +0.035 ns at the fast corner, 48 MHz): 38.6k standard
-cells, 65 % utilization, ~13.5 mW. Nothing was cut: eight lanes, two bit
+antenna violations, and timing met at all three corners at 48 MHz (setup +0.099 ns at the slow corner (1.08 V, 125 °C; +2.69 ns typical), hold +0.235 ns at the fast corner): 42.5k standard
+cells, 71 % utilization, ~13.5 mW. Nothing was cut: eight lanes, two bit
 engines, CRC on every lane, links, the 512 x 64 record memory and the 2 KB
 tape are all there. The RTL is verified: 31 cocotb tests (RTL, on the IHP
 SRAM models, and on the gate-level netlist with the real latch and clock-gate
-cells), 16 random lockstep co-simulation seeds (1.97M cycles, zero
-mismatches against `tools/setl/model.py`), and the formal proofs.
+cells), the 67-test protocol library, random lockstep co-simulation (80 seeds,
+about 11 million clocks, zero mismatches against `tools/setl/model.py`), and the
+formal proofs.
 Checked on the final GDS: the PDK's KLayout DRC deck (the one the Tiny
 Tapeout precheck runs, 333 rules) and the precheck's zero-area check report
 no errors, and the 31 directed tests pass on the routed gate-level netlist
@@ -25,7 +25,9 @@ no errors, and the 31 directed tests pass on the routed gate-level netlist
 time against its 6-hour limit (locally the flow takes about two hours on 8
 cores), and the full precheck in CI. **Confirmed since:** the GitHub GDS runs
 on 8b5c523 and 3bf8eaf passed every job (GDS in about 2 h 10 min, precheck,
-timing, viewer, gate-level tests), with the same timing as the local build.
+timing, viewer, gate-level tests), with the same timing as the local build, and so
+did the runs after the rename (the runs for the submitted commit are in
+[SUBMISSION.md](SUBMISSION.md)).
 
 ## Protocol library (since the rename)
 
@@ -96,7 +98,8 @@ file. What it proves (partially): `formal/equiv/README.md`.
 
 Ideas not done yet: an SD card in SPI mode served from the tape (one tape
 pointer per lane does not fit it well), CAN extended frames, a larger blind
-draw, an RTL-vs-model equivalence proof, a browser playground on the model.
+draw, an RTL-vs-model equivalence proof. (Done since: the browser playground and
+the demo video, `tools/playground/` and `tools/video/`.)
 
 ## What made it routable
 
@@ -148,17 +151,26 @@ joins VDD! to VDDARRAY!, which are both VPWR by design. VGND checks clean.
 (it also needs `VSRC_LOC_FILES` to mean anything in a tile).
 `physical/analysis/pgcheck.tcl` re-runs the check on any `.odb`.
 
-## Slew and capacitance (open, not blocking)
+## Timing margin and slew (open, not blocking)
 
-The routed layout meets timing everywhere but reports ~700 cell inputs above
-the library's 2.5 ns transition limit at the slow corner (and ~90 drivers
-above 0.3 pF). LibreLane reports these as warnings. Placement repairs at the
-typical corner only, and slow-corner transitions are ~1.7x the typical ones.
-Tighter repair targets (1.2 ns / 0.2 pF, 30 % margins, buffered wires over
-500 µm) were tried: they routed clean too, but cost 0.76 ns at the slow
-corner (setup -0.63 ns) and left more slew warnings (894), so they were
-reverted. A post-route design repair (`RUN_POST_GRT_DESIGN_REPAIR`, marked
-experimental in LibreLane) is the next thing to try.
+Two margin experiments on the routed layout, each a full CI run from the same RTL:
+
+| config | setup (slow corner) | hold (fast corner) | slow-corner slew / cap warnings | result |
+|---|---|---|---|---|
+| stock margins (hold 0.1/0.05, setup 0.25/0.025) | +0.131 ns | +0.035 ns | 695 / 95 | met |
+| setup margin 1.0, hold 0.25/0.2 | -0.073 ns | | | missed setup |
+| the same plus `RUN_POST_GRT_DESIGN_REPAIR` (20 % slew/cap margin) | +0.099 ns | +0.235 ns | 682 / 97 | met, **used** |
+
+The third config buys seven times the hold margin for 32 ps of setup and about 3,900
+repair buffers (42.5k cells, 71 % utilization). The worst setup path runs from the host's
+register-write address through the RUN decode into a lane's `start` and on through the
+lane's next-state logic; every buffer on it is a size-1 cell driving 2 to 3 ns
+transitions at the slow corner. The remaining slew warnings are cell inputs above the
+library's 2.5 ns limit at the slow corner (34 at fast, 55 at typical). Earlier, tighter
+repair targets without the post-route repair (1.2 ns / 0.2 pF, 30 % margins, buffered
+wires over 500 µm) cost 0.76 ns of setup and left more warnings (894). Registering the
+host's write bus would take most of the worst path out, at the cost of one clock of write
+latency that the model and the timing listings would have to follow.
 
 ## If it ever needs more margin
 

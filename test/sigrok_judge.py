@@ -80,7 +80,8 @@ def judge(d):
                                            r"(?![0-9A-Za-z])", g, re.I):
                 k += 1
         ok = bool(want) and k == len(want)
-        rows.append((j, spec["decoder"].split(":")[0], ok, len(want), got, want, res.get(j, [])[:6]))
+        stack = [part.split(":")[0] for part in spec["decoder"].split(",")]
+        rows.append((j, stack, ok, len(want), got, want, res.get(j, [])[:6]))
     return rows
 
 
@@ -96,11 +97,13 @@ def main():
           "model (the RTL matches it on every clock), decoded by sigrok-cli's own protocol "
           "decoders (libsigrokdecode, ubuntu 24.04 package), which this project did not "
           "write. A test passes when every expected value appears, in order and as whole words, in the decoder's annotations.\n")
-    print("| test | sigrok decoder | values | result |")
+    print("| test | sigrok decoder stack | values | result |")
     print("|---|---|---:|---|")
     for j, dec, ok, n, got, want, raw in rows:
-        print(f"| `{j}` | `{dec}` | {n} | {'pass' if ok else 'FAIL'} |")
-    print(f"\n{sum(r[2] for r in rows)} of {len(rows)} pass.")
+        print(f"| `{j}` | {' → '.join('`' + d + '`' for d in dec)} | {n} | {'pass' if ok else 'FAIL'} |")
+    used = sorted({d for r in rows for d in r[1]})
+    print(f"\n{sum(r[2] for r in rows)} of {len(rows)} pass, using {len(used)} distinct sigrok decoders: "
+          + ", ".join(f"`{d}`" for d in used) + ".")
     print("\nNotes. `usb`: sigrok's usb_request decoder stops at the STALL a full-speed "
           "device must send for the device-qualifier request, so the check ends at the "
           "string descriptors. `ps2`: sigrok's PS/2 decoder (libsigrokdecode 0.5.3) reports "

@@ -1,30 +1,40 @@
-# SETL architecture and instruction set
+# Splice architecture and instruction set
 
-SETL (*Sparse Event-Transition Lanes*) is a protocol emulator for the Jane Street /
-Tiny Tapeout competition. It does not run instructions. Each SRAM word is one **state
-record**: what to do when you enter a state, what to wait for, and where to go next. A
-protocol is a small state graph. Changing the protocol means loading a different graph.
+Splice is a protocol emulator for the Jane Street / Tiny Tapeout competition. It does
+not run instructions. Each SRAM word is one **state record**: what to do when you enter
+a state, what to wait for, and where to go next. A protocol is a small state graph;
+changing the protocol means loading a different graph. (The toolchain package and the
+RTL modules keep the name of the first generation, `setl`.)
 
 The executable specification is `tools/setl/model.py`. This document describes it, and
-the RTL is checked against it every cycle (see `VERIFICATION.md`).
+the RTL is checked against it on every clock (see `VERIFICATION.md`).
+
+**Words used throughout.** A **record** is one state (64 bits). A **lane** is a hardware
+thread that runs one state graph. The **barrel** shares the record memory among the
+lanes: lane *i* owns the clocks where the slot counter equals *i*. A **tick** is one lane
+step (clk / slots / (DIV+1)). A **bit engine** is a lane's clock-rate serializer. The
+**tape** is a shared 2 KB memory for tables and frames. A **link** moves bytes from one
+lane's RX FIFO into another's TX FIFO.
 
 ## Block diagram
 
 ```
             host SPI (ui7 SCK, ui6 MOSI, ui5 CS_n, uo7 MISO)
-                 │  registers, FIFOs, program memory
+                 │  registers, FIFOs, records, tape
                  ▼
-   ┌──────────────────────────────┐     one access per clock
-   │ record memory 512 x 64       │◄────────────────────────┐
-   │ (one IHP 512x64 SRAM macro)  │                         │
-   └──────────────┬───────────────┘                         │
-                  │ registered read data                    │ fetch (on state change only)
-   ┌──────────────▼──────────────────────────────────────────┴─────┐
-   │ barrel: slot counter gives each lane every 2nd (or 4th) clock │
-   │  ┌────────┐ ┌────────┐ ┌────────┐ ┌────────┐                  │
-   │  │ lane 0 │ │ lane 1 │ │ lane 2 │ │ lane 3 │  each: record,   │
-   │  └────────┘ └────────┘ └────────┘ └────────┘  timer, counter,  │
-   └──────────────────────────────────────────────  SR, FIFOs ──────┘
+   ┌──────────────────────────────┐   ┌──────────────────────────┐
+   │ record memory 512 x 64       │   │ tape 2 KB (512 x 32)     │
+   │ (IHP 512x64 SRAM macro)      │   │ (IHP 512x32 SRAM macro)  │
+   └──────────────┬───────────────┘   └────────────┬─────────────┘
+                  │ fetch on state change only       │ read/write in the lane's slot
+   ┌──────────────▼───────────────────────────────────▼──────────────┐
+   │ barrel: 2, 4 or 8 slots; lane i owns the clocks where slot == i  │
+   │  lanes 0-1 (full): record, timers, counter, SR, 32-bit CRC,      │
+   │                    bit engine, TX FIFO 8, RX FIFO 16             │
+   │  lanes 2-7 (light): record, timers, counter, SR, 16-bit CRC,     │
+   │                    TX FIFO 4, RX FIFO 4                          │
+   │  links: lane g's TX FIFO can be fed from another lane's RX FIFO  │
+   └──────────────────────────────────────────────────────────────────┘
          │ 4 output slots per lane          ▲ 32-entry input vector
          ▼                                  │ (pins, outputs, lane flags)
    OMAP pin router (push-pull / open-drain / tri-state / invert) ──► uo[6:0], uio[7:0]
@@ -32,17 +42,20 @@ the RTL is checked against it every cycle (see `VERIFICATION.md`).
 
 ## Lanes and timing
 
-* Four lanes share one single-port memory with **registered** read data, which is how the IHP
-  macro behaves. A slot counter gives lane *i* the clocks where `slot == i`. In 2-lane mode
-  (`G_CTRL[0]=0`) lanes 0 and 1 alternate. In 4-lane mode all four lanes take turns.
+* The lanes share one single-port record memory with **registered** read data, which is
+  how the IHP macro behaves. A slot counter gives lane *i* the clocks where `slot == i`.
+  The barrel is 2, 4 or 8 slots wide (`G_CTRL[1:0]`: `00` lanes 0-1, `01` lanes 0-3,
+  `10` lanes 0-7). Light lanes 2-7 run only in the 4- and 8-slot modes.
 * A lane only touches memory when it changes state. Its fetch is issued in its own slot, and the
   data comes back in the next clock, which is always before the lane's next slot. **Every lane
   can change state on every one of its ticks**, so timing is fully deterministic: no stalls,
-  no arbitration, and no dependence on what the other lanes are doing.
-* A **tick** is one lane step. The tick rate is `clk / (N × (DIV+1))`, where N is 2 or 4.
-  At the 48 MHz sign-off clock with 2 lanes that is 24 MHz, or 41.7 ns per tick (16 ticks
-  = one USB low-speed bit). Every lane output leaves the chip through a flip-flop, so pins
-  change one clock after the state that sets them, glitch-free.
+  no arbitration, and no dependence on what the other lanes are doing (proved formally,
+  `formal/`).
+* A **tick** is one lane step. The tick rate is `clk / (N × (DIV+1))`, where N is the
+  barrel width (2, 4 or 8). At the 48 MHz sign-off clock with 2 lanes that is 24 MHz, or
+  41.7 ns per tick (16 ticks = one USB low-speed bit). Every lane output leaves the chip
+  through a flip-flop, so pins change one clock after the state that sets them,
+  glitch-free.
 * Every state exit fetches, including a transition back to the same state, which
   re-runs its entry action. The record returns before the lane's next slot, so this
   costs nothing visible and keeps a next-state compare off the fetch path.
@@ -69,7 +82,7 @@ the RTL is checked against it every cycle (see `VERIFICATION.md`).
 | 14:13 | `TMR`     | 0 –, 1 load TA, 2 load TB, 3 load IMM |
 | 12:11 | `FLAG`    | 0 –, 1 set lane flag, 2 clear lane flag, 3 raise host event |
 | 10:9  | `XOP`     | timing learning: 0 –, 1 stopwatch ← 0, 2 TA ← SW, 3 TB ← SW + SW/2 |
-| 8:0   | `IMM`     | immediate: **one per record**, shared by `cnt=N`, `timer=N`, `ld N` and every SETL 2 op (`tape rd`, `ptr clr`, `crc clr`, `ser`…), so a state can use only one of them |
+| 8:0   | `IMM`     | immediate: **one per record**, shared by `cnt=N`, `timer=N`, `ld N` and every extended op (`tape rd`, `ptr clr`, `crc clr`, `ser`…), so a state can use only one of them |
 
 ### What one tick does
 
@@ -141,7 +154,9 @@ If several slots map to the same pin, their values (and enables) are OR-ed.
 
 ### CRC / LFSR and bit-stuffing assist
 
-Each lane has a programmable 16-bit CRC/LFSR and a ones-run counter. They are
+Each lane has a programmable CRC/LFSR and a ones-run counter: 16 bits on the light
+lanes 2-7, up to 32 bits on lanes 0-1 (width in page 2's CRCW, the upper bytes at page 2
+`0x80 + 8g`). They are
 configured by `CTRL` and the per-lane registers at `0xA0 + 8·lane` (POLY, INIT,
 RESIDUE, CRC; little-endian 16-bit; CRC can be read and written).
 
@@ -168,7 +183,7 @@ unit ends with the CRC at the residue: `crcok` (`programs/modbus_tx.setl` /
 
 The host interface is an SPI target (mode 0, MSB first, SCK ≤ clk/16) on `ui7`/`ui6`/`ui5`/`uo7`.
 
-Each lane has a 16-entry TX FIFO and a 16-entry RX FIFO.
+Lanes 0-1 have an 8-entry TX FIFO and a 16-entry RX FIFO; lanes 2-7 have 4 and 4.
 
 Program memory is single-ported and the lanes come first: a host memory access uses a
 clock in which no lane fetches. While every lane is changing state on every tick there is
@@ -187,7 +202,9 @@ free clocks (`test_host_write_while_lanes_busy`).
 
 ### Registers
 
-The lane *L* registers are at `L*0x10 + r`:
+The lane *L* registers are at `L*0x10 + r`: lanes 0-3 on register page 0, lanes 4-7 at
+the same addresses on page 1 (the command byte's bits [1:0] select the page; see Host
+pages below):
 
 | r | name | |
 |---|------|-|
@@ -204,17 +221,17 @@ Global registers:
 
 | addr | name | |
 |------|------|-|
-| 0x80 | G_CTRL | [0] 4-lane mode |
-| 0x81 | RUN | [3:0]; a 0→1 transition restarts that lane at START (lanes started together start in lock-step) |
-| 0x82/83 | ID / VERSION | 0x5E / 0x01 |
-| 0x84 | EVENTS | [3:0] events, [7:4] lane flags |
+| 0x80 | G_CTRL | [1:0] barrel width: `00` 2 lanes, `01` 4, `10` 8 |
+| 0x81 | RUN | [3:0] lanes 0-3 (page 1: lanes 4-7; page 2 `0xC0` RUNALL: all eight); a 0→1 transition restarts that lane at START (lanes started together start in lock-step) |
+| 0x82/83 | ID / VERSION | 0x5E / 0x02 (the first generation: 0x01) |
+| 0x84 | EVENTS | [3:0] events, [7:4] lane flags (page 1: lanes 4-7) |
 | 0x85 | HFLAG | host flags (`hflag` condition) |
 | 0x86 | HOSTERR | [0] a program-memory write was lost, [1] a memory read byte came too late, [2] a memory access is still pending; writing 1s clears [1:0] |
 | 0x88+L | STATUS | [2:0] TX level, [5:3] RX level (both saturate at 7), [6] event, [7] overflow; writing 1s clears [7:6] |
-| 0xC0+2L | LEVEL | [4:0] TX level (0–16), [6] event, [7] overflow |
-| 0xC1+2L | RXLEVEL | [4:0] RX level (0–16) |
+| 0xC0+2L | LEVEL | [4:0] TX level (0–8 on lanes 0-1, 0–4 on lanes 2-7), [6] event, [7] overflow |
+| 0xC1+2L | RXLEVEL | [4:0] RX level (0–16 on lanes 0-1, 0–4 on lanes 2-7) |
 | 0x8C+L / 0x90+L / 0x94+L / 0x98 | PC / SR / CNT / PC[8] | debug |
-| 0xA0+8L … +7 | POLY, INIT, RESIDUE, CRC | CRC unit (16-bit little-endian; CRC is read/write) |
+| 0xA0+8L … +7 | POLY, INIT, RESIDUE, CRC | CRC unit, bits [15:0], little-endian (CRC is read/write; lanes 0-1's bits [31:16] are on page 2) |
 
 ## Memory build options (`src/setl_mem.v`)
 
@@ -253,10 +270,10 @@ any rate.
 
 ---
 
-# SETL 2 additions
+# Eight lanes, the tape, the bit engines and links
 
-Everything above still holds for lanes 0-3 on register page 0 (the 23 SETL 1
-tests run unchanged). SETL 2 adds the following. Rationale and results: [SETL2.md](SETL2.md).
+The sections above describe one lane and the page-0 registers. This part covers what
+the eight-lane chip adds around them. Design rationale: [DESIGN.md](DESIGN.md).
 
 ## Lanes and the barrel
 
@@ -275,9 +292,9 @@ The command byte's bits [1:0] select a page.
 
 | page | registers | memory |
 |---|---|---|
-| 0 | SETL 1 map, lanes 0-3 (and the globals) | records (byte address, as before) |
+| 0 | the lane map above, lanes 0-3 (and the globals) | records (byte address, as before) |
 | 1 | the same map for lanes 4-7 (RUN, HFLAG, STATUS, LEVEL, CRC... of lanes 4-7) | — |
-| 2 | SETL 2 registers, below | tape (byte address 0-2047) |
+| 2 | bit engines, links, tape and wide-CRC registers, below | tape (byte address 0-2047) |
 
 Write-only now (the read mux would cost more than it is worth): CTRL, OMAP,
 OUTINIT, MATCH, MASK, POLY, INIT, RESIDUE, and the bit-engine configuration.
@@ -392,7 +409,7 @@ slot 3 as the output enable (USB: D+ and D- on slots 0 and 1, enable on slot 3).
 
 ## Programming patterns and pitfalls
 
-Collected from the [blind trial](blind/RESULTS.md), where fresh authors wrote six
+Collected from the [blind trial](blind/RESULTS.md), where fresh authors wrote 18
 protocols from these documents alone. Each item is something an author had to
 discover.
 

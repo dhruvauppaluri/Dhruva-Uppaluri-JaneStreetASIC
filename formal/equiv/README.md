@@ -4,9 +4,13 @@
 same thing as the RTL, register by register:
 
 * both designs are flattened; the netlist's cells get their functions from the
-  IHP liberty file, and the two cells it describes with a state table (the
-  clock gate and the latch) get the same small models on both sides
-  (`cells.v`);
+  IHP liberty file. The two cells it describes with a state table get the same
+  small models on both sides (`cells.v`). The clock gate is modelled exactly.
+  The configuration latch is modelled as a flop that captures on the rising
+  edge of its enable. That rests on one stated assumption: every latch sits
+  behind a clock gate and its D (the host's write data) is stable while the
+  gate is open, which is also why `src/setl.sdc` makes the latch D pins false
+  paths;
 * the two SRAM macros are cut identically on both sides (`sram_cut.v`): their
   read data becomes a free input shared by both designs, so the proof holds for
   any memory contents, and everything the logic drives into a macro is captured
@@ -15,12 +19,22 @@ same thing as the RTL, register by register:
   netlist kept its RTL name on its output), then `clk2fflogic`,
   `equiv_simple -seq 4` and `equiv_induct -seq 4` prove the pairs.
 
-**Result: 3,607 of 6,852 correspondence points proven; 3,245 open.** The open
-points are the latch-based configuration registers (one clock gate and up to
-eight latches per register, `src/setl_cfg.v`) and the logic they feed, plus a
-handful of host-shell flops that the induction cannot separate from them. This
-is not a proof that the netlist equals the RTL, and the project does not claim
-one; the evidence for the whole chip remains the gate-level simulations (the
-directed tests and 40 protocol tests on the routed netlist) and the lockstep
-model. Making the latch registers inductive (or abstracting each clock gate and
-its latches as one enabled register on both sides) is the open item.
+**Result: 5,111 of 6,852 correspondence points proven (75%); 1,741 open**
+(`unproven.txt`, about an hour on a laptop). With the latches modelled exactly,
+the same script proved 3,607; the flop model lets the induction step through
+the 1,300-odd configuration registers.
+
+* Every configuration register's *output* is proven equal. 1,304 of the open
+  points are the latches' *D inputs*: the write-data value presented to a
+  closed latch, which the outputs do not depend on.
+* 398 open points are lane control and bit-engine state (`run`, `act`,
+  `pending`, the `e_*` engine flags and the like, eight or two of each), and
+  39 are host-shell and top-level flops and the output pins they drive. These
+  depend on the barrel's slot counter and the host's handshake state in ways
+  that four-step induction does not separate; they need invariants (or a
+  deeper `-seq`) that the script does not supply.
+
+This is not a proof that the netlist equals the RTL, and the project does not
+claim one. Three quarters of the state is proven by induction; the evidence for
+the rest is the gate-level simulation of the same routed netlist (the 31
+directed tests and the 67 protocol tests, all in CI) and the lockstep model.

@@ -12,9 +12,11 @@ FIFOs, pin router and synchronisers. The cocotb harness (`test/harness.py`) runs
 * replays into the model the host strobes the RTL actually produced (register writes, FIFO
   pops, granted memory writes). This means the SPI shell is exercised for real, not modelled;
 * steps the model with the same pin inputs;
-* compares all 15 lane-driven outputs, the output enables, and every internal lane register
-  (`pc`, `valid`, `pending`, `first`, `timer`, `cnt`, `sr`, `slot_val`, `flag`) plus the slot
-  counter.
+* compares all 15 lane-driven outputs, the output enables, the slot counter, every internal
+  register of all eight lanes (`pc`, `valid`, `pending`, `first`, `timer`, `cnt`, `sr`,
+  `slot_val`, `flag`, the stopwatch `sw`, `crc`, `ones`, `crc_hold`, `run_bit`, the tape
+  pointer `ptr`, `tload`) and every register of the two bit engines (17 of them: shifters,
+  phase counters, holding registers, sync and end-of-frame state, error flags).
 
 Any divergence is reported at the cycle where it starts, not when it reaches a pin.
 
@@ -34,7 +36,7 @@ protocols from their specifications:
 | `test_spi_target_shared_bus` | the SPI target on a tri-state `uio` MISO: MISO is driven only while CS is low (checked every clock), and another device can pull the shared line while the target is deselected |
 | `test_host_write_while_lanes_busy` | lanes that change state on every tick leave the memory no free clock: a program write is dropped, **reported** in HOSTERR and raised as `HostError`, and lands once the lanes stop |
 | `test_host_single_byte_while_lanes_busy` | a single-byte write that cannot be placed shows as pending (HOSTERR[2]) and completes when the lanes stop |
-| `test_i2c_target` | SETL as an I²C **target**: writes, pointer write + repeated START + read with ACK/NACK, wrong address ignored |
+| `test_i2c_target` | the chip as an I²C **target**: writes, pointer write + repeated START + read with ACK/NACK, wrong address ignored |
 | `test_i2c_controller_and_target_on_one_chip` | lane 0 is the controller and lane 1 the target, on the same open-drain pins, so the chip talks to itself through its pads (512-word memory only) |
 | `test_ws2812` | LED bit stream decoded by pulse width; exact high times |
 | `test_ps2_rx` | PS/2 keyboard frames (start, data, odd parity, stop) clocked by the device |
@@ -49,16 +51,29 @@ protocols from their specifications:
 | `test_manchester` | the tutorial's protocol: Manchester line coding decoded independently, with every edge on the half-bit grid |
 | `test_i2c_eeprom` | I²C controller write, pointer set, 3-byte read with ACK/NACK, **clock stretching**, NACK on a wrong address raising a host event, and the rest of the transaction discarded |
 
-These tests run on RTL with both memory builds (`make`, `make SETL_MEM=small`), and are
-designed to run on the gate-level netlist (`GATES=yes`), where the lockstep model is
-switched off automatically. Every directed program fits in 64 words, so the fallback
-netlist runs the same suite.
+`test/test_setl2.py` adds eight directed tests of the eight-lane chip, also in lockstep:
+
+| test | checks |
+|------|--------|
+| `test_setl2_registers_and_tapes` | register pages 0-2, the tape written and read by the host and by lanes |
+| `test_eight_lanes_at_once` | all eight lanes started in one clock (RUNALL) on the 8-slot barrel |
+| `test_usb_full_speed` | USB full-speed TX and RX on the bit engines at four clocks a bit, against an independent decoder |
+| `test_usb_fs_rx_clock_recovery` | the full-speed receiver against a test-bench transmitter with ±1-clock bit jitter, and a corrupted packet |
+| `test_ethernet_10base_t` | 10BASE-T TX and RX against an independent Manchester decoder and `zlib.crc32` |
+| `test_link_bridge_hostless` | a UART-to-UART bridge through a link, with no host in the data path |
+| `test_i2c_learn_and_become` | the chip learns an I²C device into the tape by listening, then becomes it, with no host |
+| `test_identify_protocol` | four lanes test four UART rates and lane 0's engine hunts a Manchester sync on the same wire; exactly one hypothesis matches |
+
+The 31 directed tests run on the RTL with the 512-word memory (`make`); on the 64-word
+fallback memory (`make SETL_MEM=small`) 18 of the 23 in `test.py` run and the five
+marked "512-word memory only" are skipped. They are designed to run on the gate-level
+netlist (`GATES=yes`), where the lockstep model is switched off automatically.
 
 ## 2b. The protocol library (`test/protocols.py`)
 
 Every program added for Splice has a test in `test/protocols.py`, written once and
-run two ways: on the golden model alone (`pytest test/test_protocols_model.py`, about a
-minute for all of them) and on the RTL under cocotb with the golden model in lockstep
+run two ways: on the golden model alone (`pytest test/test_protocols_model.py`, about five
+minutes for all of them) and on the RTL under cocotb with the golden model in lockstep
 (`test_protocols.py`, part of the default `make`). A test is a generator that drives
 the chip through `test/protobench.py`: host operations, device models written as
 generators (a 1-Wire master and devices, a PS/2 host, an HX711, a SPI controller...),
@@ -139,12 +154,12 @@ Stress ([STRESS.md](STRESS.md), `test/stress.py`): each receiver is swept
 against a testbench sender with a clock error until frames stop arriving
 exactly; eight protocols run at once on the 8-slot barrel (`eight_at_once`).
 
-The 40 protocol tests written before the blind trial also pass on the **routed gate-level netlist** (the
-local signoff build, the same configuration CI hardens: standard cells, the
-clock-gated configuration latches and the IHP SRAM macro models; `make
-GATES=yes COCOTB_TEST_MODULES=test_protocols`, about 45 minutes on a laptop).
-On gate level the lockstep model is off; the checks are the tests' own
-decoders and device models.
+**Gate level.** In CI the routed netlist passes the 31 directed tests (`gl_test`) and all 67
+protocol tests, 48 library and 19 blind (`gl_protocols`; locally `make GATES=yes COCOTB_TEST_MODULES=test_protocols`
+with the netlist from a GDS run; CI's `gl_protocols` jobs run the library in two shards and the
+blind half beside them). The netlist has the standard cells, the clock-gated configuration
+latches and the IHP SRAM macro models. On gate level the lockstep model is off; the
+checks are the tests' own decoders and device models.
 
 Which instruction-set features the library uses, and how often the tests
 exercise them: [COVERAGE.md](COVERAGE.md) (`test/isa_coverage.py`).
@@ -159,10 +174,11 @@ While the lanes run, random host traffic arrives: FIFO pushes and pops, host fla
 **program rewrites while lanes are running**, lane stop/restart, and status clears.
 The lockstep comparator (section 1) is the oracle.
 
-The current default is 16 seeds, about 850k clock cycles, about 270k lane ticks and about
-22k state entries. All seeds show zero mismatches. Coverage counters (`model.cov`) are
-printed per seed. Longer runs so far: 80 seeds, about 11 million clocks, zero
-mismatches (the last 48 seeds, 6,858,759 clocks, from `SETL_SEED0=1001`).
+A default run (`make COCOTB_TEST_MODULES=test_random`) is 16 seeds; `SETL_SEEDS`,
+`SETL_CYCLES` and `SETL_SEED0` change it. The recorded runs on the eight-lane chip total
+**80 seeds and about 11 million clocks, zero mismatches**: 32 seeds and 4.2 million clocks
+first, then 48 seeds and 6,858,759 clocks from `SETL_SEED0=1001` ([STRESS.md](STRESS.md)).
+Coverage counters (`model.cov`) are printed per seed.
 
 The stimulus is coverage-directed. The test watches the golden model, and a lane that
 has not changed state since the last look (parked on a condition that may never come) is
@@ -207,9 +223,12 @@ ABC's PDR proves, for all time:
 * a lane never reaches its slot while it is still waiting for record data.
 
 Together these are the architecture's determinism claim: a lane can change state on
-every one of its ticks, whatever the other lanes and the host do. The proof takes about
-15 s. A reachability check (lane 3 receiving a record in 4-lane mode, which needs real
-SPI configuration traffic) shows it is not vacuous.
+every one of its ticks, whatever the other lanes and the host do. The proof covers all
+eight lanes, the three barrel widths and the tape port, and takes about 44 s. A
+reachability check (lane 3 receiving a record in 4-lane mode, which needs real SPI
+configuration traffic) shows it is not vacuous there. **Open:** the same witness in
+8-lane mode (lane 7 fetching) did not finish within a 25-minute run (BMC depth 92 of
+160).
 
 The protocol-level proofs above stay bounded. PDR on the full lane datapath with a
 protocol monitor did not converge within 30 minutes.
@@ -229,21 +248,28 @@ make COCOTB_TEST_MODULES=test_random  # random co-simulation (SETL_SEEDS, SETL_C
 make GATES=yes                        # gate level (after the GDS action has produced a netlist)
 ```
 
-## 5. Routed netlist vs RTL (partial)
+## 5. Routed netlist vs RTL
 
-`formal/equiv/run.sh` pairs the routed gate-level netlist with the RTL register by
-register (every flip-flop in the netlist kept its RTL name) and asks Yosys
-(`equiv_simple`, `equiv_induct`) to prove each pair, with the SRAM macros cut so
-that the proof holds for any memory contents. 3,607 of 6,852 correspondence
-points are proven; the latch-based configuration registers and what they feed
-are open ([formal/equiv/README.md](../formal/equiv/README.md)). It is not a full
-equivalence proof; the routed netlist is checked as a whole by gate-level
-simulation (section 2b).
+`formal/equiv/run.sh` asks Yosys to prove the routed gate-level netlist equal to the
+RTL, register by register (`equiv_make`, `clk2fflogic`, `equiv_simple -seq 4`,
+`equiv_induct -seq 4`). Both SRAM macros are cut identically on both sides, so the proof
+holds for any memory contents. The configuration latches are modelled as flops that
+capture on their enable's rising edge, which is sound under the assumption `src/setl.sdc`
+already makes (latch D is stable while the clock gate is open).
 
-## Not yet done (see the plan)
+**5,111 of 6,852 correspondence points are proven (75%)**, including every
+configuration register's output. Of the 1,741 open points, 1,304 are latch D inputs (the
+write data presented to a closed latch), 398 are lane control and bit-engine state, and
+39 are host-shell and top-level flops. These need invariants that four-step induction
+does not find. This is not a full equivalence proof; the rest of the netlist is covered
+by the gate-level simulations above. Details: [formal/equiv/README.md](../formal/equiv/README.md).
+
+## Not yet done
 
 * Unbounded versions of the program-level proofs.
-* FPGA bring-up.
+* The barrel proof's 8-lane non-vacuity witness (section 4).
+* The last quarter of the netlist-vs-RTL equivalence (section 5).
+* FPGA and silicon bring-up ([BRINGUP.md](BRINGUP.md)).
 
 ## AI use
 

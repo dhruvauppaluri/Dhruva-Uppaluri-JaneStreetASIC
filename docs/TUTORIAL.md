@@ -1,8 +1,9 @@
 # Adding a protocol in 15 minutes
 
-This walks through a protocol SETL was never designed for, **Manchester line coding**
-(IEEE 802.3: a 0 is high→low, a 1 is low→high, with a transition in the middle of every
-bit). The steps are: write it, run it in the model, test it, and load it. The finished
+This walks through **Manchester line coding** (IEEE 802.3: a 0 is high→low, a 1 is
+low→high, with a transition in the middle of every bit) written as a plain state graph,
+so it runs on any of the eight lanes. (Lanes 0-1 can also do Manchester in their bit
+engines, at the clock rate; [ARCHITECTURE.md](ARCHITECTURE.md#bit-engine-lanes-0-1).) The steps are: write it, run it in the model, test it, and load it. The finished
 files are `programs/manchester_tx.setl` and `test_manchester` in `test/test.py`.
 
 ## 1. Think in states, not instructions
@@ -95,6 +96,15 @@ clock.
 cd test && make COCOTB_TEST_MODULES=test COCOTB_TEST_FILTER=test_manchester
 ```
 
+**The library way.** New protocols now get their test in `test/protocols.py`, written
+once with `test/protobench.py` and run three ways: on the golden model alone
+(`pytest test_protocols_model.py -k <name>`, seconds), on the RTL with the model in
+lockstep (`make COCOTB_TEST_MODULES=test_protocols`), and, if the test calls
+`b.judge(...)`, decoded by sigrok's own decoder (`python3 sigrok_judge.py <name>`). Copy a
+test of a similar protocol; `docs/blind/` shows what authors who had only these documents
+did, and [ARCHITECTURE.md](ARCHITECTURE.md#programming-patterns-and-pitfalls) lists the
+pitfalls they hit. `python3 -m setl.asm prog.setl -t` prints each state's exact duration.
+
 ## 6. Optional: prove it
 
 `python -m setl.asm prog.setl --vrom rom.vh --vsyms sym.vh` turns the program into a
@@ -115,5 +125,5 @@ c.config_lane(0, start=sym["manchester_tx"], ta=7, tb=4, msb=True, outmap=["uo0"
 c.run(1); c.push(0, [0xA5])
 ```
 
-That's the whole loop. A protocol that didn't exist when the chip was made becomes
-eleven records and a few register writes.
+That's the whole loop. A protocol the chip has no logic for becomes eleven records and
+a few register writes.

@@ -9,7 +9,7 @@ Nothing here has run on hardware yet.
 | item | why | notes |
 |---|---|---|
 | RP2350 board (Tiny Tapeout demo board, or a Pico 2 wired to an FPGA) | host: loads programs, runs the tests | MicroPython |
-| FPGA board (pre-silicon only) | runs the RTL with `SETL_SIM_FULLMEM` | about 10k LUTs + 4 KB RAM; port pending the board choice |
+| FPGA board (pre-silicon only) | runs the RTL with `SETL_SIM_FULLMEM` | room for the design plus 4 KB of records and the 2 KB tape in block RAM; port pending the board choice |
 | an I²C device on a breakout | learn-and-impersonate | 24Cxx EEPROM (cleanest), DS3231 RTC, or BME280; 3.3 V |
 | 2 × 4.7 kΩ resistors | I²C pull-ups | only if the breakout has none |
 | USB logic analyzer (8 ch, 24 MHz, sigrok/PulseView) | waveforms for the report | strongly recommended |
@@ -17,7 +17,7 @@ Nothing here has run on hardware yet.
 
 ## Pins
 
-| SETL pin | use in these tests |
+| Splice pin | use in these tests |
 |---|---|
 | ui7 / ui6 / ui5 / uo7 | host SPI: SCK / MOSI / CS_n / MISO (to RP2350 GPIOs; fill in `examples/board.py`) |
 | uo1 | self-test UART (internal loopback, probe it with the analyzer) |
@@ -33,10 +33,10 @@ Dry-run the scripts first: `PYTHONPATH=tools python3 examples/selftest.py --mode
 
 | test | pass criterion |
 |---|---|
-| `id` | ID 0x5E, version 0x01 |
+| `id` | ID 0x5E, version 0x02 |
 | `regs` | lane registers read back as written |
 | `mem` | all 512 words, two patterns, zero errors, HOSTERR = 0 |
-| `fifo` | 16 queued bytes show TX level 16, and drain to 0 |
+| `fifo` | 8 queued bytes in lane 0 show TX level 8 (the depth of a full lane's TX FIFO), and drain to 0 |
 | `uart` | lane 0 → lane 1 on-chip loopback at 9600, 115200 and 1 M baud, all bytes, no framing errors |
 
 Capture uo1 with the analyzer during the `uart` test. That's the first waveform for

@@ -1,48 +1,40 @@
-# Splice (SETL 2): why it changed, and what changed
+# Splice: why it is built this way
 
-Splice is the submission's name; SETL 2 is the second generation of its state-graph
-engine.  The protocol library that runs on it is catalogued in [PROTOCOLS.md](PROTOCOLS.md).
+Splice is the second generation of a state-graph protocol engine. The first, SETL 1
+(November 2026: 4 lanes, 17 programs, about a quarter of the slot), is described in
+[WRITEUP_SETL1.md](WRITEUP_SETL1.md); the protocol library that runs on Splice is
+catalogued in [PROTOCOLS.md](PROTOCOLS.md). The toolchain package and RTL modules keep
+the first generation's name, `setl`.
 
-SETL 1 was a good architecture with a weak hand: 4 lanes, 17 programs, about a
-quarter of the slot used, and no USB full speed or 10BASE-T.
-SETL 2 keeps the idea (protocols are state graphs, executed natively, on a
-barrel that never stalls) and adds three things that only a state-graph machine
-gets cheaply.
+Splice keeps SETL 1's idea (protocols are state graphs, executed natively, on a barrel
+that never stalls) and adds three things a state-graph machine gets cheaply: bit
+engines, a tape, and links across eight lanes.
 
-## 1. Where the competition is (December 2026)
+## 1. The field, and the bets
 
-About 60 public entries target the same 8x4 CMOS5L slot. The strongest ones:
+About 60 public entries target the same 8×4 CMOS5L slot; the strongest are compared in
+[COMPETITION.md](COMPETITION.md). Most converge on *a small CPU or PIO thread per lane,
+plus a line coder*, and spend instructions on every bit. Splice bets on the other
+corner of the design space:
 
-| entry | approach | headline |
-|---|---|---|
-| Wirelingo | 3 timing cores, private SRAM each | 96 programs, USB 12 and 1.5 Mb/s, 100 Mb/s RMII matching, hot-swap of one core, 288 Lean theorems, browser IDE |
-| Nuntius | 2 engines + "lane" helpers (encoding table, CRC, bit timer) | 50 protocol families, a blind drand-drawn trial (Qi, HDMI-CEC, SD), Linux enumerates it as a USB device in simulation, OpenOCD drives it as JTAG |
-| MarcosAsh (Hardcaml) | 2 PIO-like cores with deadline registers | proof-carrying firmware: the chip checks each program's timing certificate before it runs; 48.9k cells at 66.7 % utilisation; USB FS RX, 10BASE-T |
-| tavelarocque, Chronium | PIO-style threads | 68 of 68 sigrok decoders as firmware; blind agent rounds |
-| WireSpec | deterministic core + recorder | rr-style reverse debugging of the firmware from a hardware record |
-| Polyglot, Rishadd, mrnathan... | PIO/PRU variants with line coders | USB LS, CAN, 10BASE-T TX; EDF scheduling of lanes |
+* **Execute protocols as automata.** A protocol step is a state change, not a few
+  instructions, and the barrel guarantees every lane its step on every tick.
+* **Separate framing from the wire.** The state graph handles framing; a bit engine
+  runs the wire at the clock rate (NRZI, stuffing, CRC, Manchester), so the graph
+  never has to feed a line coder on time.
+* **Let the chip be a device on its own.** With tables and descriptors in the tape,
+  the chip answers a host by itself: USB enumeration, a 1-Wire ROM search, a SPI flash.
+* **Ask the chip what protocol is on a wire.** Eight lanes can test eight hypotheses
+  at once (`test_identify_protocol`).
+* **Use the whole slot.** Jane Street says each winner takes a full 8×4 slot and favours
+  designs that use the area; Splice routes at 71 % utilization.
 
-What the field has converged on: *a small CPU or PIO thread per lane, plus a
-line coder*. What it has not built:
-
-* **Nobody executes protocols as automata.** Every other entry spends
-  instructions per bit. That is SETL's real edge, and SETL 1 under-used it.
-* **Nobody separates framing from the wire at the clock rate.** Line coders exist,
-  but they hang off an instruction stream that still has to feed them on time.
-* **Nobody makes the chip a device on its own.** Every "impersonation" demo keeps
-  a host in the loop (Nuntius, Wirelingo's Pulse-Teach, SETL 1's learn demo).
-* **Nobody asks the chip what protocol is on a wire.** Entries are told what to
-  speak.
-* **Nobody uses the area.** Most entries sit at 20-40 % of the slot; Jane Street
-  says each winner takes a whole 8x4 slot, so they "favor designs that make the
-  most of the area".
-
-## 2. What SETL 2 is
+## 2. What Splice is
 
 ```
-            host SPI (pages: 0 lanes 0-3, 1 lanes 4-7, 2 SETL 2 registers)
+            host SPI (pages: 0 lanes 0-3, 1 lanes 4-7, 2 engines, links and tape)
                 │
-   record memory 512 x 64 (2 SRAM)      tape 2 KB (1 SRAM): frames, register
+   record memory 512 x 64 (1 SRAM)      tape 2 KB (1 SRAM): frames, register
                 │                        maps, lookup tables, captures
    barrel: 2, 4 or 8 slots; a lane touches records and tape only in its own slot
    ┌────────────┬────────────┐  ┌──────────────────────────────────────────┐
@@ -58,7 +50,7 @@ line coder*. What it has not built:
 ### The bit engine: framing in the graph, the wire at the clock rate
 
 A state graph is good at framing (what comes next) and bad at the wire (what
-happens in the next 20 ns). SETL 2 gives each of lanes 0-1 a small
+happens in the next 20 ns). Splice gives each of lanes 0-1 a small
 programmable SERDES that runs every clock:
 
 * TX and RX; NRZ, NRZI, Manchester; bit stuffing after N ones or N identical bits
@@ -73,7 +65,7 @@ programmable SERDES that runs every clock:
 
 The graph only moves bytes. The result:
 
-| | SETL 1 | SETL 2 |
+| | SETL 1 | Splice |
 |---|---|---|
 | USB low-speed TX | 181 generated records, 1.5 Mb/s | — |
 | **USB full-speed TX** | impossible | **15 records, 12 Mb/s** at 48 MHz (4 clocks a bit) |
@@ -111,19 +103,21 @@ Identify, learn timing (SETL's on-chip auto-baud), become: all on chip.
 
 ## 3. Using the area
 
-The first SETL 2 build was two SETL cores with six SRAMs, and it did not fit:
+The first eight-lane build was two SETL 1 cores with six SRAMs, and it did not fit:
 synthesis put it at 0.71-0.89 mm² of cells against about 0.43 mm² of room. The
-measurement showed that per-lane logic, not memory, was the limit, so SETL 2
-became one 8-lane core with three SRAMs, which frees 0.24 mm² for logic, with
-the bit engines carrying the line rate so the slower tick of 8-lane mode costs little:
+measurement showed that per-lane logic, not memory, was the limit, so Splice became
+one 8-lane core, with the bit engines carrying the line rate so the slower tick of
+8-lane mode costs little. Later, the two 512×32 record SRAMs became one 512×64 macro
+(one pin face toward the logic), and the configuration registers became clock-gated
+latches, which is what let eight lanes route in the tile ([HANDOFF.md](HANDOFF.md)).
 
-| | SETL 1 (submitted) | SETL 2 |
-|---|---|---|
-| lanes | 4 | 8 (2 with bit engines) |
-| SRAM macros | 2 | 3 (records + tape) |
-| cells (same Yosys script, CMOS5L typical library) | 15.8k cells, 272k µm² | 42.2k cells, 632k µm² |
-| share of the core area left by the macros | ~26 % (CI reported 24.7 %) | ~66 % |
-| longest logic path, slow corner (ABC, no wires) | 16.7 ns | 12.5 ns |
+| | SETL 1 | Splice at the decision (synthesis) | Splice as routed |
+|---|---|---|---|
+| lanes | 4 | 8 (2 with bit engines) | 8 (2 with bit engines) |
+| SRAM macros | 2 (records) | 3 (records ×2, tape) | 2 (records 512×64, tape 512×32) |
+| cells | 15.8k, 272k µm² | 42.2k, 632k µm² | 42.5k after timing repair |
+| utilization | 24.7 % | ~66 % (estimate) | 71 % |
+| longest logic path, slow corner (ABC, no wires) | 16.7 ns | 12.5 ns | see the timing in §5 |
 
 Two timing fixes made that possible. The pin router and the link arbiter
 were written as loops that synthesise into chains (34 ns of logic). Both are now
@@ -142,13 +136,17 @@ test failed.
   USB FS receiver against a testbench transmitter with ±1-clock bit jitter and a
   corrupted packet; 10BASE-T TX/RX against an independent Manchester decoder and
   `zlib.crc32`; the hostless bridge; learn-and-become; protocol identification.
-* `test/test.py`: the 23 SETL 1 directed tests still pass on the SETL 2 RTL
-  (31 of 31 directed tests in all).
+* `test/test.py`: the 23 directed tests of the first generation still pass on the
+  Splice RTL (31 of 31 directed tests in all).
 * Random co-simulation (`test/test_random.py`), extended to all eight lanes, all
   three barrel widths, random bit-engine configurations, tape traffic, links and
-  host writes to engines and the tape while lanes run: 32 seeds, about 4.2
-  million clocks, zero mismatches. Half the seeds weight the random records
-  towards the SETL 2 ops; together they hit every new op.
+  host writes to engines and the tape while lanes run: 80 seeds and about 11
+  million clocks in all (a first run of 32 seeds and 4.2 million clocks, then 48 seeds
+  and 6.9 million), zero mismatches. Half the seeds weight the random records towards
+  the extended ops; together they hit every new op.
+* The protocol library: 67 tests, each against an independent decoder or device model,
+  on the RTL in lockstep and again on the IHP SRAM models; 62 of their waveforms judged
+  by 50 of sigrok's own decoders; 18 protocols written blind ([blind/RESULTS.md](blind/RESULTS.md)).
 * Formal: the bounded UART, SPI and I2C program proofs pass on the new lane RTL
   (their reachability checks fail, as they must). The unbounded barrel proof
   (PDR, whole chip, free host and pins, arbitrary memory contents) passes in
@@ -158,15 +156,16 @@ test failed.
 
 ## 5. What is not done (honest list)
 
-* **Physical design**: SETL 2 now routes (zero DRC, LVS clean, timing met at
-  all corners in the local flow; [HANDOFF.md](HANDOFF.md)). The GitHub GDS job
-  and the Tiny Tapeout precheck on it are the remaining confirmation.
-* **Gate-level simulation**: the 31 directed tests pass on the synthesized
-  netlist (real latch and clock-gate cell models, IHP SRAM models); the CI
-  `gl_test` job runs them on the routed netlist.
-* Timing after place and route (extracted parasitics, three corners) closes at
-  20.8 ns with +0.13 ns of setup slack at the slow corner (1.08 V, 125 °C) and
-  +2.6 ns at the typical corner; hold +0.035 ns at the fast corner.
+* **Physical design**: Splice routes in CI: zero DRC, LVS clean, the Tiny Tapeout
+  precheck passes ([HANDOFF.md](HANDOFF.md), [SUBMISSION.md](SUBMISSION.md) for the run).
+  Timing is met at 48 MHz at all three corners, but thinly at the slow one (+0.099 ns
+  setup, 682 slew warnings); hold has +0.235 ns.
+* **Gate-level simulation**: 31 / 31 directed tests and all 67 protocol tests (48 library, 19 blind) on the routed netlist, in CI. Gate level has no lockstep model; the tests check the
+  pins with their own decoders.
+* **Equivalence**: the routed netlist is proven equal to the RTL at 5,111 of 6,852 points (75%, [formal/equiv](../formal/equiv/README.md)); the open points are latch D inputs and lane and host control state that four-step induction does not close.
+* **Formal**: the barrel proof's non-vacuity witness in 8-lane mode (lane 7 fetching)
+  did not finish within a 25-minute run (BMC depth 92 of 160). The program proofs are
+  bounded and cover the UART, SPI and I²C programs only.
 * USB: the chip now enumerates as a full-speed device with no CPU and no host
   in the loop (`usb_dev.setl` + `usb_ctl.setl`, 211 records; test
   `usb_device`): control endpoint 0 only, single-packet data stages (64-byte

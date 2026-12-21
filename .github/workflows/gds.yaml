@@ -63,8 +63,90 @@ jobs:
       - name: GL test
         uses: TinyTapeout/tt-gds-action/gl_test@ttihp27a
 
+  # The whole protocol library, the blind-trial protocols included, on the routed
+  # netlist with the IHP SRAM macro models: the same steps as the gl_test action,
+  # with test_protocols in three shards run side by side.
+  gl_protocols:
+    name: gl_protocols (${{ matrix.set }} ${{ matrix.shard }})
+    needs: gds
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {set: library, shard: 1/2, tag: library-1}
+          - {set: library, shard: 2/2, tag: library-2}
+          - {set: blind, shard: 1/1, tag: blind}
+    steps:
+      - name: checkout repo
+        uses: actions/checkout@v6
+        with:
+          submodules: recursive
+
+      - name: Download GDS artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: tt_submission
+
+      - name: Read the PDK from the submission
+        working-directory: tt_submission
+        run: |
+          echo "PDK=$(jq -r '.PDK' pdk.json)" >> $GITHUB_ENV
+          echo "PDK_VERSION=$(jq -r '.PDK_VERSION' pdk.json)" >> $GITHUB_ENV
+          echo "PDK_ROOT=/home/runner/pdk" >> $GITHUB_ENV
+
+      - name: Install the PDK
+        uses: TinyTapeout/ciel-action@v1
+        with:
+          pdk_name: ${{ env.PDK }}
+          pdk_version: ${{ env.PDK_VERSION }}
+          pdk_root: ${{ env.PDK_ROOT }}
+
+      - name: Setup python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+
+      - name: Install Python packages
+        run: pip install -r test/requirements.txt
+
+      - name: Install iverilog
+        run: |
+          sudo grep -rl packages.microsoft.com /etc/apt/sources.list.d | xargs -r sudo rm -f
+          wget -q https://github.com/TinyTapeout/iverilog/releases/download/v13.0/iverilog_13.0-1_amd64.deb
+          for i in 1 2 3; do sudo apt-get update -y && sudo apt-get install -y ./iverilog_13.0-1_amd64.deb && exit 0; sleep 20; done; exit 1
+
+      - name: Run the protocol tests at gate level
+        env:
+          SPLICE_SET: ${{ matrix.set }}
+          SPLICE_SHARD: ${{ matrix.shard }}
+        run: |
+          cp tt_submission/*.v test/gate_level_netlist.v
+          cd test
+          make clean
+          GATES=yes make COCOTB_TEST_MODULES=test_protocols
+          python -m cocotb_tools.check_results results.xml
+
+      - name: Test Summary
+        if: always()
+        uses: test-summary/action@v2.4
+        with:
+          paths: test/results.xml
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: gl_protocols_results-${{ matrix.tag }}
+          path: |
+            test/results.xml
+            test/output/*
+
   viewer:
     needs: gds
+    # only main publishes the site (layout viewer and playground)
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     permissions:
       pages: write # to deploy to Pages
@@ -79,5 +161,5 @@ jobs:
       - name: Add the playground to the site
         run: |
           mkdir -p gh-pages/playground
-          cp docs/playground/index.html gh-pages/playground/index.html
+          cp -r docs/playground/. gh-pages/playground/
       - uses: TinyTapeout/tt-gds-action/viewer@ttihp27a

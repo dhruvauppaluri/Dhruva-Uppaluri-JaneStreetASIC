@@ -24,7 +24,7 @@ and times the next sync from it: ±8.5 %, on the model and the RTL.
 | eight protocols at once on the 8-slot barrel (`eight_at_once`: UART with parity, DMX512, NEC IR, DCC, Wiegand, servo PWM, quadrature, UART RX) | every lane's output decoded exactly, model and RTL |
 | constrained-random co-simulation, 48 new seeds (SETL_SEED0=1001, 60k+ clocks each) on all eight lanes with random programs, engines, tape, links and host traffic | 6,858,759 clocks, **0 mismatches** between the RTL and the golden model |
 | constrained-random co-simulation, all runs so far | 80 seeds, about 11 million clocks, 0 mismatches |
-| the whole protocol suite on the IHP SRAM macro models (memory powers up as X) | all 48 pass. It caught a blind program prefetching one tape byte beyond its table: harmless on silicon, now written by the test |
+| the whole protocol suite on the IHP SRAM macro models (memory powers up as X) | all 67 pass (48 library tests and 19 blind-trial tests, in CI). It caught a blind program prefetching one tape byte beyond its table: harmless on silicon, now written by the test |
 | SPI/I²C target speed (blind trial authors' own sweeps) | nRF24L01 target to 4 MHz SCK, RFM12 to 2.4 MHz, DS1307 I²C target to a 16-clock SCL period (3 MHz) |
 
 Run the sweeps with `cd test && python3 stress.py > ../docs/STRESS.md`.

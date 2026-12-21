@@ -13,10 +13,10 @@ re-measured here.
 
 | entry | architecture | protocols | verification and evidence | standout |
 |---|---|---|---|---|
-| **Splice** (this) | no CPU: 8 lanes execute protocol state graphs from SRAM; 2 clock-rate bit engines, a 2 KB tape, lane links | 102 programs, 63 families ([PROTOCOLS.md](PROTOCOLS.md)) | every test against an independent decoder or device model, on the RTL with the golden model compared every clock; all 67 protocol tests run again on the IHP SRAM models, 40 on the routed gate-level netlist; **62 waveforms judged by 50 of sigrok's own decoders** ([SIGROK.md](SIGROK.md)); **18 of 18 protocols written blind pass**, in two rounds ([blind trial](blind/RESULTS.md)); exact per-state timing listings checked against the model; a browser playground on the model ([playground](playground/index.html)); constrained-random co-simulation (80 seeds, about 11 million clocks); [stress sweeps](STRESS.md); formal barrel and program proofs | **enumerates as a USB device with no CPU**; a CAN node that ACKs; devices served from the tape with no host (1-Wire in the ROM search, SPI flash, MDIO PHY, DHT22, SSI, LIN responder with auto-baud, DMX512, smart-card ATR); 38.6k cells at 65 % |
+| **Splice** (this) | no CPU: 8 lanes execute protocol state graphs from SRAM; 2 clock-rate bit engines, a 2 KB tape, lane links | 102 programs, 63 families ([PROTOCOLS.md](PROTOCOLS.md)) | every test against an independent decoder or device model, on the RTL with the golden model compared every clock; all 67 protocol tests run again on the IHP SRAM models and on the routed gate-level netlist (31 + 67 of 31 + 67, in CI); **62 waveforms judged by 50 of sigrok's own decoders** ([SIGROK.md](SIGROK.md)); **18 of 18 protocols written blind pass**, in two rounds ([blind trial](blind/RESULTS.md)); exact per-state timing listings checked against the model; a browser playground on the model ([playground](https://dhruvauppaluri.github.io/Dhruva-Uppaluri-JaneStreetASIC/playground/)) and a 94-second video; constrained-random co-simulation (80 seeds, about 11 million clocks); [stress sweeps](STRESS.md); formal barrel and program proofs | **enumerates as a USB device with no CPU**; a CAN node that ACKs; devices served from the tape with no host (1-Wire in the ROM search, SPI flash, MDIO PHY, DHT22, SSI, LIN responder with auto-baud, DMX512, smart-card ATR); 48 MHz, 42.5k cells at 71 %, setup +0.099 ns at the slow corner |
 | Wirelingo | 3 deterministic 32-bit timing cores, private SRAM each | 96 programs: USB, 10BASE-T, 100 Mb/s RMII matching, I²C, SWD, UART, SPI, CAN, I²S, SENT, DShot, WS2812 | 288 Lean 4 theorems on the RTL, 35 SymbiYosys tasks, a Hardcaml twin | hot-swap of one core while two keep running; learn-by-example; a browser lab and 3D die |
-| tavelarocque | 4-thread PIO-style CPU (Hardcaml) | 113 programs; all 68 pin-level protocols in sigrok's and DSView's catalogues | each catalogue protocol judged by the catalogue's own decoder; 34 written blind; RTL equal to an ISA spec on every clock (SAT), netlist equal to RTL | catalogue completeness; timing read off listings |
-| MarcosAsh | 2 PIO-like cores with deadline registers (Hardcaml) | USB FS RX, 10BASE-T and others; 14 protocols drawn by a public random beacon and written blind | the chip checks a timing certificate before it runs a program, proved | proof-carrying firmware; an FPGA board and a video |
+| tavelarocque | 4-thread PIO-style CPU (Hardcaml) | 113 programs; all 68 pin-level protocols in sigrok's and DSView's catalogues | each catalogue protocol judged by the catalogue's own decoder; 34 written blind; RTL equal to an ISA spec on every clock (SAT), netlist equal to RTL | catalogue completeness; timing read off listings; 40 MHz (setup +3.73 ns, hold +0.060 ns); 168 of 168 tests at gate level; a browser playground |
+| MarcosAsh | 2 PIO-like cores with deadline registers (Hardcaml) | USB FS RX, 10BASE-T and others; 14 protocols drawn by a public random beacon and written blind | the chip checks a timing certificate before it runs a program, proved; the RTL on an ECP5 FPGA board at 48 MHz, 42 recorded runs | proof-carrying firmware; 48 MHz, 48.9k cells at 66.7 % (setup +1.998 ns, hold +0.053 ns); a 7-minute video and a browser playground |
 | WireSpec | deterministic core + recorder | UART, SPI, I²C, 1-Wire as firmware | record and replay of every cycle from the recorded inputs | reverse debugging of firmware |
 
 ## What only Splice does
@@ -31,23 +31,21 @@ re-measured here.
 * **No instruction stream to schedule.** A protocol's timing is its state
   graph's timers; the barrel never stalls a lane (proved), so timing does not
   depend on what the other lanes do.
-* **It fills the slot**: 38.6k cells and two SRAMs at 65 % utilization,
-  timing met at 48 MHz, zero DRC, LVS clean, gate-level tests passing on the
-  routed netlist.
-
 ## Where others are ahead, and what to do about it
 
 | gap | who | next step |
 |---|---|---|
 | protocols written **blind**, by an author who had never seen the chip | tavelarocque (34), MarcosAsh (14) | **18, in two rounds** ([blind/RESULTS.md](blind/RESULTS.md)): drawn from sigrok's catalogue by a public random beacon after each pool was committed, each written by a fresh agent from the docs alone; all 18 pass the model, sigrok and the RTL. Ahead of MarcosAsh, behind tavelarocque |
 | **catalogue completeness** (68 of 68) | tavelarocque | 50 of sigrok's decoders now judge 62 waveforms (from 20); the rest of the pin-level catalogue is the next draw's pool |
-| **machine-checked equivalence** of the RTL to the ISA (Lean, SAT) | Wirelingo, tavelarocque | started: Yosys proves 3,607 of 6,852 register-by-register correspondence points between the routed netlist and the RTL ([formal/equiv](../formal/equiv/README.md)); the latch-based configuration registers are open. RTL-to-ISA rests on the golden model in lockstep on every clock of every test and 80 random seeds |
-| a **live demo** (web lab, video, FPGA board) | Wirelingo, MarcosAsh | **done**: a browser playground runs the golden model in the page ([playground](https://dhruvauppaluri.github.io/Dhruva-Uppaluri-JaneStreetASIC/playground/)); a video of USB enumeration is still to do |
+| **machine-checked equivalence** of the RTL to the ISA (Lean, SAT) | Wirelingo, tavelarocque | the routed netlist against the RTL: partial, 5,111 of 6,852 points proven (75%) ([formal/equiv](../formal/equiv/README.md)); the RTL against the Python model is checked by lockstep simulation, not proved |
+| a **live demo** (web lab, video, FPGA board) | Wirelingo, MarcosAsh, tavelarocque | a browser playground runs the golden model in the page ([playground](https://dhruvauppaluri.github.io/Dhruva-Uppaluri-JaneStreetASIC/playground/)) and a [94-second video](https://dhruvauppaluri.github.io/Dhruva-Uppaluri-JaneStreetASIC/playground/splice-demo.mp4) shows USB enumeration decoded by sigrok; **no FPGA run** (MarcosAsh runs its RTL on an ECP5 board) |
 | more programs | Wirelingo (96), tavelarocque (113) | the library grows by programs, not silicon: 102 today |
+| **timing margin** | MarcosAsh (+1.998 ns at 48 MHz), tavelarocque (+3.73 ns at 40 MHz) | +0.099 ns at 48 MHz, slow corner (hold +0.235 ns): met, but the thinnest of the three |
+| **gate-level coverage** | tavelarocque (168 of 168 in CI) | 98 of 98 in CI: the 31 directed tests and all 67 protocol tests |
 
 ## Sources
 
-Repositories (READMEs read 2026-12-20): `josusanmartin/wirelingo`,
+Repositories (READMEs read 2026-12-20; MarcosAsh and tavelarocque read again that evening): `josusanmartin/wirelingo`,
 `tavelarocque/protocol-emulator`, `MarcosAsh/protocol-emulator`,
 `dwan-ith/wirespec`. Competition rules:
 <https://blog.janestreet.com/protocol-emulator-asic-competition/>.

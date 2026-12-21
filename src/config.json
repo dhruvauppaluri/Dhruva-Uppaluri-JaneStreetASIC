@@ -30,8 +30,17 @@
   "CLOCK_PERIOD": 20.8,
 
   "//": "Hold slack margin - Increase them in case you are getting hold violations.",
-  "PL_RESIZER_HOLD_SLACK_MARGIN": 0.1,
-  "GRT_RESIZER_HOLD_SLACK_MARGIN": 0.05,
+  "//": "Splice: wider resizer margins and a design-repair pass after global routing.",
+  "//": "Measured against the stock margins (0.1/0.05 hold, 0.25/0.025 setup): hold",
+  "//": "slack +0.035 -> +0.235 ns (fast corner), setup +0.131 -> +0.099 ns (slow",
+  "//": "corner); setup margin 1.0 without the post-GRT repair missed setup (-0.07 ns).",
+  "PL_RESIZER_HOLD_SLACK_MARGIN": 0.25,
+  "GRT_RESIZER_HOLD_SLACK_MARGIN": 0.2,
+  "PL_RESIZER_SETUP_SLACK_MARGIN": 1.0,
+  "GRT_RESIZER_SETUP_SLACK_MARGIN": 1.0,
+  "RUN_POST_GRT_DESIGN_REPAIR": true,
+  "GRT_DESIGN_REPAIR_MAX_SLEW_PCT": 20,
+  "GRT_DESIGN_REPAIR_MAX_CAP_PCT": 20,
 
   "//": "RUN_LINTER, LINTER_INCLUDE_PDK_MODELS - Disabling the linter is not recommended!",
   "RUN_LINTER": 1,
@@ -146,7 +155,6 @@
   "//": "slow-corner setup: post-global-route repair, setup margin, 30 ns clock; density 45%",
   "//": "spreads the ~9k cells so the router clears the SRAM pin faces",
   "RUN_POST_GRT_RESIZER_TIMING": true,
-  "PL_RESIZER_SETUP_SLACK_MARGIN": 0.25,
 
   "//": "No IR-drop report: OpenROAD's power-grid check flags every VPWR stripe that",
   "//": "crosses the 6 um gap between an SRAM's VDD! and VDDARRAY! pin columns, because",

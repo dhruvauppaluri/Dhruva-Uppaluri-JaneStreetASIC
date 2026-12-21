@@ -89,7 +89,7 @@ exist when this file was committed.  With `rnd` = that round's `randomness`
 
 Each drawn protocol is written by a fresh agent (Claude, in a new context)
 that may read the documentation (`docs/ARCHITECTURE.md`, `docs/TUTORIAL.md`,
-`docs/SETL2.md`), the tools (`tools/setl/`), the test bench
+`docs/DESIGN.md`), the tools (`tools/setl/`), the test bench
 (`test/protobench.py`, `test/run_blind.py`) and the protocol's own
 specification, but **not** the existing programs (`programs/`), tests
 (`test/protocols.py`, `test/protodec.py`, `test/test*.py`) or the protocol

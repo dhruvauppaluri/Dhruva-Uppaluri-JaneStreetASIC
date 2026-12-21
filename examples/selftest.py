@@ -30,7 +30,7 @@ def _pattern(i, k):
 
 def t_id(c, env):
     i, v = c.read_reg(ID), c.read_reg(VERSION)
-    return i == 0x5E, {"id": i, "version": v}
+    return i == 0x5E and v == 0x02, {"id": i, "version": v}
 
 
 def t_regs(c, env):

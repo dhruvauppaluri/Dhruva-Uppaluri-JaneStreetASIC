@@ -15,7 +15,8 @@ Delivery (both ways), ISO 7816, NMEA 0183, DCC. How a protocol is written:
 
 **Tested blind, twice.** In two rounds a public random beacon (drand) drew 18
 protocols from sigrok's catalogue, each round after its pool, count and rule were
-committed. Each was written by a fresh author who had only the documents and tools.
+committed. Each was written by a fresh Claude agent that had only the documents and
+tools ([the briefs](blind/briefs/)).
 **All 18 pass** the golden model, sigrok's own decoder and the RTL in lockstep
 ([blind/RESULTS.md](blind/RESULTS.md)). Most make the chip the device itself: a
 DS1307 that keeps time, an AC'97 controller at the real 12.288 MHz bit clock, a
@@ -36,16 +37,20 @@ link pulses), plus JTAG, SWD, PS/2 and CAN (TX, RX and ACK).
 ## 3. What the architecture makes possible
 
 * **It enumerates as a USB device with no CPU** (`usb_device`): one lane turns
-  its bit engine around between receive and transmit and answers 3 to 6 bit
-  times after the host's end of packet; another parses each SETUP from the
-  tape. sigrok's USB decoders read the whole enumeration back.
+  its bit engine around between receive and transmit and answers within 2 to 6.5
+  bit times of the host's end of packet; another parses each SETUP from the tape.
+  An independent host model enumerates it in Linux's request order. sigrok's
+  `usb_request` decoder reads the requests back up to the string descriptors (it
+  stops at the device-qualifier STALL); its `usb_packet` decoder shows the STALL and
+  SET_CONFIGURATION that follow ([WRITEUP.md](WRITEUP.md#3-the-headline-a-usb-device-with-no-cpu)).
 * **The chip becomes the device**, served from the tape with no host: a
   1-Wire device in the ROM search, a SPI flash, an MDIO PHY, an I²C EEPROM, a
   DHT22, an SSI encoder, a smart card's ATR, a LIN responder that re-learns the
   bit rate from every header; it can also learn an I²C device by listening and
   then become it.
-* **Eight protocols at once**, bridged on chip by links (UART into I²C with
-  no host in the data path).
+* **Eight protocols at once**, one per lane, each decoded independently
+  (`eight_at_once`); and, separately, **bridges on chip** through links (UART into
+  I²C with no host in the data path, `bridge_uart_i2c`).
 * **Counters without counters**: the per-lane CRC unit doubles as a parity
   LFSR, an XOR accumulator, a byte-boundary ring and an LFSR whose residue ends
   a DMX512 frame or an I²S loop of any length ([README](../README.md)).
@@ -55,21 +60,39 @@ link pulses), plus JTAG, SWD, PS/2 and CAN (TX, RX and ACK).
 * An executable specification first: the cycle-accurate golden model
   (`tools/setl/model.py`), compared with the RTL on **every clock of every
   test**, every lane and engine register, not just the pins.
-* Tests written once, run on the model (seconds) and on the RTL, again with
-  the IHP SRAM macro models (all 67 protocol tests), and on the **routed
-  gate-level netlist** (the 40 protocol tests written before the blind trial).
+* Tests written once, run on the model and on the RTL, again with the IHP SRAM
+  macro models (all 67 protocol tests), and on the **routed gate-level netlist**
+  (all 31 directed and all 67 protocol tests, in CI). The evidence table below links the CI runs.
 * Exact timing read off the records: `asm -t` lists every state's duration,
   checked against the model to the clock (`test/test_timing_model.py`).
-* Stress: every receiver swept against a sender with a clock error
+* Stress: seven receivers swept against a sender with a clock error
   ([STRESS.md](STRESS.md); the sweep found and fixed a weak MIL-STD-1553
   receiver, ±1.5 % to ±8.5 %), and eight protocols at once.
 * Constrained-random co-simulation (80 seeds, about 11 million clocks, zero
-  mismatches), formal proofs that the barrel never
-  stalls a lane and of the UART/SPI/I²C programs ([VERIFICATION.md](VERIFICATION.md)),
-  and an instruction-set coverage report ([COVERAGE.md](COVERAGE.md)).
-* Physical design closed in the full 8×4 slot: 38.6k cells and two SRAMs at
-  65 % utilization, zero DRC, LVS clean, timing met at all corners at 48 MHz,
-  Tiny Tapeout precheck passing in CI ([HANDOFF.md](HANDOFF.md)).
+  mismatches), formal proofs that the barrel never stalls a lane (its 8-lane
+  non-vacuity witness is still open) and of the UART/SPI/I²C programs (bounded)
+  ([VERIFICATION.md](VERIFICATION.md)), an equivalence check of the routed netlist
+  against the RTL (partial: 5,111 of 6,852 points proven, [formal/equiv](../formal/equiv/README.md)), and an instruction-set coverage report
+  ([COVERAGE.md](COVERAGE.md)).
+* Physical design closed in the full 8×4 slot: 42.5k cells and two SRAMs at
+  71 % utilization, zero DRC, LVS clean, Tiny Tapeout precheck passing in CI;
+  timing at 48 MHz: setup +0.099 ns at the slow corner (1.08 V, 125 °C; +2.69 ns typical), hold +0.235 ns at the fast corner ([HANDOFF.md](HANDOFF.md)).
+
+**Evidence.** Every row is a CI job on the submitted commit (TODO-FILL commit):
+
+| what | where it runs | result | run |
+|---|---|---|---|
+| 31 directed tests, RTL + model in lockstep | `test` / rtl (directed) | 31 / 31 (+ random co-simulation) | TODO-FILL run |
+| 48 library tests, RTL + model in lockstep | `test` / rtl (protocols) | 48 / 48 | TODO-FILL run |
+| 19 blind-trial tests, RTL + model in lockstep | `test` / rtl (blind) | 19 / 19 | TODO-FILL run |
+| the same 67 on the IHP SRAM macro models | `test` / rtl (ihp-protocols, ihp-blind) | 67 / 67 | TODO-FILL run |
+| directed tests on the 64-word fallback memory | `test` / rtl (small-mem) | 18 / 18 (5 need 512 words) | TODO-FILL run |
+| the library on the golden model; timing listings | `test` / model | 83 / 83 | TODO-FILL run |
+| 62 waveforms judged by 50 sigrok decoders | `test` / model | 62 / 62 | TODO-FILL run |
+| GDS, precheck, timing at three corners | `gds` / gds, precheck, timing | setup +0.099 / hold +0.235 ns | TODO-FILL run |
+| gate level: directed tests, routed netlist | `gds` / gl_test | 31 / 31 | TODO-FILL run |
+| gate level: the protocol library | `gds` / gl_protocols | 67 / 67 | TODO-FILL run |
+| formal (barrel and program proofs) | `formal` | pass | TODO-FILL run |
 
 ## 5. Tools and AI use
 
@@ -81,7 +104,14 @@ repository and by CI.
 
 ## What it is not (yet)
 
-Not fabricated. The blind trial is 18 protocols; the leading entry ran 34
-([COMPETITION.md](COMPETITION.md)). Formal
-equivalence of the RTL to the model is not proved; the evidence is lockstep
-simulation and random co-simulation.
+* **Not fabricated, and not run on an FPGA.** Everything is simulation of the RTL, its
+  model and the routed layout.
+* **Timing margin**: met at 48 MHz at every corner, but only +0.099 ns of setup slack at the
+  slow corner (MarcosAsh reports +1.998 ns at the same clock), and 682 slew warnings there.
+* **The blind trial is 18 protocols**; the leading entry ran 34
+  ([COMPETITION.md](COMPETITION.md)), and eleven of Splice's 18 are register-map
+  devices on I²C, SPI, Microwire or a 3-wire bus.
+* **Proofs**: equivalence of the RTL to the Python model is not proved (the evidence
+  is lockstep simulation and random co-simulation); the routed netlist against the RTL:
+  partial (5,111 of 6,852 points proven); the open points are latch D inputs and lane and
+  host control state that four-step induction does not close.

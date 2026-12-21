@@ -1,23 +1,31 @@
 # Status and plan (deadline 2027-01-18)
 
-## Splice (SETL 2, branch `setl-x`)
+## Splice (the entry; `main` and `setl-x`)
 
 | area | state |
 |---|---|
-| Architecture | one 8-lane core (2/4/8-slot barrel); lanes 0-1 with clock-rate bit engines and CRC to 32 bits; a 2 KB tape; lane links; see [SETL2.md](SETL2.md) |
+| Architecture | one 8-lane core (2/4/8-slot barrel); lanes 0-1 with clock-rate bit engines and CRC to 32 bits; a 2 KB tape; lane links; see [DESIGN.md](DESIGN.md) |
 | Executable spec | `tools/setl/model.py` extended (engines, tape, links, pages) |
 | Programs | 102 programs in 63 protocol families (18 written blind) ([PROTOCOLS.md](PROTOCOLS.md)), including USB full-speed enumeration with no CPU (`usb_dev` 87 + `usb_ctl` 124 records), a CAN node with ACK, a 1-Wire device in the ROM search, a SPI flash and an MDIO PHY served from the tape |
 | Protocol tests | 67 in `test/protocols.py` (19 of them the blind trial's, [blind/RESULTS.md](blind/RESULTS.md): 18 of 18 protocols pass), all also on the IHP SRAM models; 62 waveforms judged by 50 sigrok decoders; one source run on the golden model (pytest) and on the RTL with the model in lockstep; each against an independent decoder or device model |
-| Directed tests | 31/31 (`test_setl2.py` 8 new + SETL 1's 23), lockstep model on every clock including every engine register |
+| Directed tests | 31/31 (`test_setl2.py` 8 + the first generation's 23 in `test.py`), lockstep model on every clock including every engine register |
 | Random co-sim | 80 seeds, about 11M clocks, 0 mismatches, all eight lanes, engines, tape and links (48 of them, 6.86M clocks, in the stress run: [STRESS.md](STRESS.md)) |
 | Stress | receiver clock-error sweeps; MIL-STD-1553 receiver improved from ±1.5 % to ±8.5 %; eight protocols at once on the 8-slot barrel ([STRESS.md](STRESS.md)) |
 | Formal | UART/SPI/I2C program proofs pass on the new lane RTL; unbounded barrel proof passes (records and tape); its 8-lane reachability witness is still open (stopped at depth 92) |
 | Synthesis | `NFULL = 2`, hierarchy-first synthesis, configuration registers as clock-gated latches: 33.7k cells, 493k µm² before placement repair |
 | Name | the submission is **Splice**: top module `tt_um_dhruvauppaluri_splice` (2026-12-19) |
-| Physical | `src/config.json`: 512x64 record SRAM bottom left, 512x32 tape top right. **Routes**: zero detailed-routing violations, zero KLayout (CMOS5L deck) and zero-area DRC errors, LVS clean, no antenna violations; setup +0.13 ns (slow corner), hold +0.035 ns (fast corner) at 48 MHz; 38.6k cells, 65 % utilization. What changed: [HANDOFF.md](HANDOFF.md) |
+| Physical | `src/config.json`: 512x64 record SRAM bottom left, 512x32 tape top right. **Routes**: zero detailed-routing violations, zero KLayout (CMOS5L deck) and zero-area DRC errors, LVS clean, no antenna violations, Tiny Tapeout precheck passed in CI; timing met at 48 MHz (setup +0.099 ns at the slow corner (1.08 V, 125 °C; +2.69 ns typical), hold +0.235 ns at the fast corner); 42.5k cells, 71 % utilization. What changed: [HANDOFF.md](HANDOFF.md) |
+| Gate level | 31 / 31 directed tests and all 67 protocol tests (48 library, 19 blind) on the routed netlist, in CI: CI `gl_test` and the three `gl_protocols` jobs |
+| CI | every push runs the RTL suites as parallel jobs, the golden model, sigrok, formal, docs and the GDS flow with gate-level jobs; the runs for the submitted commit are listed in [SUBMISSION.md](SUBMISSION.md) |
+| Demo | a browser playground on the model and a 94-second video ([README](../README.md)) |
 
 
-## Done
+## History: SETL 1, the first generation (November 2026)
+
+Everything below this line describes the first generation and is kept as a record. The
+current state is the table above.
+
+### Done (SETL 1)
 
 | area | state |
 |---|---|
@@ -30,7 +38,7 @@
 | Formal | unbounded proof that the barrel never stalls a lane (whole chip, any program, any host traffic); bounded proofs of the UART / SPI / I²C programs on the lane RTL; reachability checks for each; also in CI |
 | Lint | Verilator `-Wall` clean |
 
-## Review fixes (after the first green build)
+### Review fixes (after the first green build)
 
 | issue raised | fix | evidence |
 |---|---|---|
@@ -38,11 +46,11 @@
 | the I²C capture depended on phase and on a fast host | FIFOs 4 → 16 deep, with full level registers (0xC0+2L); an SCL/SDA sampling race fixed in the I²C programs | `test_learn_and_impersonate` sweep |
 | impersonation was only checked on its training traffic | held-out session from a second, independently timed controller, against answers recorded from the real sensor | [DEMO.md](DEMO.md) |
 | the SPI target could not share MISO | tri-state OMAP mode (bit 7: the next slot is the enable) | `test_spi_target_shared_bus` |
-| the USB rate claim | the build now signs off at 48 MHz, where 16-tick bits are exactly 1.5 Mb/s (`test_usb_ls_48mhz`) | [WRITEUP.md](WRITEUP.md) |
+| the USB rate claim | the build now signs off at 48 MHz, where 16-tick bits are exactly 1.5 Mb/s (`test_usb_ls_48mhz`) | [WRITEUP_SETL1.md](WRITEUP_SETL1.md) |
 
-## Physical design
+### Physical design runs (SETL 1)
 
-Two builds exist. `main` holds the SRAM build, which is the submission:
+Two SETL 1 builds existed. The SRAM build was the first generation's submission:
 
 | branch | memory | config |
 |---|---|---|
@@ -96,23 +104,26 @@ Issues found and fixed in CI so far:
   +8.36 ns), **gate-level simulation 23/23**. The same design at 30 ns (branch
   `setl-regpins`, 33 MHz) is fully green too, with +11.0 ns of slow-corner slack: the fallback.
 
-**Decision: the 48 MHz SRAM build is the submission and lives on `main`.**
+**Decision then: the 48 MHz SRAM build was SETL 1's submission.** (Splice replaced it on `main`.)
 The 64-word fallback stays on `setl-rewrite` as a backup. Its 8×4 flip-flop build ran for
 more than five hours in CI and was stopped once the SRAM build was green.
 
-## Next
+## Next (Splice)
 
-1. 60 MHz: not planned. 48 MHz already gives exact USB low-speed timing.
-2. USB: test the receiver against a USB LS decoder-driven stimulus with jitter and frequency offset.
-3. Coverage-directed random program generation, and unbounded (inductive) formal proofs.
-4. Bring-up: FPGA + RP2350 first (`docs/BRINGUP.md`, `examples/selftest.py`,
-   `examples/learn_demo.py`), then the demo board once silicon exists.
+1. Bring-up: the RP2350 self-test and the learn demo on the demo board once silicon
+   exists ([BRINGUP.md](BRINGUP.md)); an FPGA port first, on a board large enough for the
+   whole design (eight lanes and 6 KB of memory).
+2. Formal: finish the barrel proof's 8-lane non-vacuity witness.
+3. Blind trial: a round drawn only from line-code and timing protocols.
 
-## Known limitations
+## Known limitations (Splice)
 
-* The FIFOs are 16 deep (8 captured I²C bytes between host services).
-* The shift register, FIFOs and counter are 8 bits wide.
+* FIFOs: 8 TX / 16 RX on lanes 0-1, 4 / 4 on lanes 2-7. The shift register, FIFOs and
+  counter are 8 bits wide; one IMM per record.
 * Host memory writes while lanes run use free clocks only. A write that finds none is
   reported (HOSTERR, `HostError`), never lost silently.
-* 48 MHz sign-off has +1.02 ns of slow-corner setup margin; silicon must confirm it.
-* 10BASE-T needs 50 ns events: 40 MHz with 2 lanes, or a serializer.
+* USB device: control endpoint 0 only, single-packet data stages, no retransmission when
+  the host's ACK is lost.
+* Timing margin is thin at the slow corner: +0.099 ns of setup slack at 1.08 V, 125 °C (the chip's
+  limit there is about 48.3 MHz), and 682 cell inputs above the library's transition limit
+  at that corner. At the typical corner the slack is +2.69 ns.

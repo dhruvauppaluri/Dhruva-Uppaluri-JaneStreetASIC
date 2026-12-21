@@ -2,12 +2,13 @@
 
     cd test && python3 isa_coverage.py > ../docs/COVERAGE.md
 
-Static: every record of every program in programs/ is decoded and its fields
+Static: every record of every program in programs/ (and programs/blind/) is decoded and its fields
 counted (which programs use each condition, op and special op).  Dynamic:
 every protocol test in protocols.py is run on the golden model and the
 model's coverage counters (entry actions, special ops, WAIT exits) are summed.
 """
 import glob
+import re
 import os
 import sys
 
@@ -28,10 +29,21 @@ FIELDS = {"fifo": {1: "pop", 2: "push", 3: "ld"}, "cnt": {1: "dec", 2: "cnt=N", 
 
 def static():
     use = {}
-    progs = sorted(glob.glob(os.path.join(os.path.dirname(__file__), "..", "programs", "*.setl")))
+    here = os.path.dirname(__file__)
+    progs = sorted(glob.glob(os.path.join(here, "..", "programs", "*.setl")) +
+                   glob.glob(os.path.join(here, "..", "programs", "blind", "*.setl")))
     for p in progs:
         name = os.path.basename(p)[:-5]
-        img, _, _ = assemble(open(p).read())
+        txt = open(p).read()
+        while True:
+            try:
+                img, _, _ = assemble(txt)
+                break
+            except Exception as e:      # a constant its test supplies: any value counts the same
+                m = re.search(r"bad number '([A-Za-z_]\w*)'", str(e))
+                if not m:
+                    raise
+                txt = f".const {m.group(1)} 1\n" + txt
         for w in img.values():
             f = isa.unpack(w)
             keys = {f"wait {'!' if f['w_inv'] else ''}{COND[f['w_sel']]}",
