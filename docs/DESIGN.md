@@ -115,7 +115,7 @@ latches, which is what let eight lanes route in the tile ([HANDOFF.md](HANDOFF.m
 |---|---|---|---|
 | lanes | 4 | 8 (2 with bit engines) | 8 (2 with bit engines) |
 | SRAM macros | 2 (records) | 3 (records ×2, tape) | 2 (records 512×64, tape 512×32) |
-| cells | 15.8k, 272k µm² | 42.2k, 632k µm² | 42.5k after timing repair |
+| cells | 15.8k, 272k µm² | 42.2k, 632k µm² | 42.6k after timing repair |
 | utilization | 24.7 % | ~66 % (estimate) | 71 % |
 | longest logic path, slow corner (ABC, no wires) | 16.7 ns | 12.5 ns | see the timing in §5 |
 
@@ -158,8 +158,8 @@ test failed.
 
 * **Physical design**: Splice routes in CI: zero DRC, LVS clean, the Tiny Tapeout
   precheck passes ([HANDOFF.md](HANDOFF.md), [SUBMISSION.md](SUBMISSION.md) for the run).
-  Timing is met at 48 MHz at all three corners, but thinly at the slow one (+0.099 ns
-  setup, 682 slew warnings); hold has +0.235 ns.
+  Timing is met at 48 MHz at all three corners: +1.178 ns setup at the slow corner, +0.205 ns
+  hold at the fast one; 19 cell inputs and 34 tape-SRAM pins stay above their transition limits.
 * **Gate-level simulation**: 31 / 31 directed tests and all 67 protocol tests (48 library, 19 blind) on the routed netlist, in CI. Gate level has no lockstep model; the tests check the
   pins with their own decoders.
 * **Equivalence**: the routed netlist is proven equal to the RTL at 5,111 of 6,852 points (75%, [formal/equiv](../formal/equiv/README.md)); the open points are latch D inputs and lane and host control state that four-step induction does not close.

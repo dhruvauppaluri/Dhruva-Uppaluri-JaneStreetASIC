@@ -74,9 +74,9 @@ link pulses), plus JTAG, SWD, PS/2 and CAN (TX, RX and ACK).
   ([VERIFICATION.md](VERIFICATION.md)), an equivalence check of the routed netlist
   against the RTL (partial: 5,111 of 6,852 points proven, [formal/equiv](../formal/equiv/README.md)), and an instruction-set coverage report
   ([COVERAGE.md](COVERAGE.md)).
-* Physical design closed in the full 8×4 slot: 42.5k cells and two SRAMs at
+* Physical design closed in the full 8×4 slot: 42.6k cells and two SRAMs at
   71 % utilization, zero DRC, LVS clean, Tiny Tapeout precheck passing in CI;
-  timing at 48 MHz: setup +0.099 ns at the slow corner (1.08 V, 125 °C; +2.69 ns typical), hold +0.235 ns at the fast corner ([HANDOFF.md](HANDOFF.md)).
+  timing at 48 MHz: setup +1.178 ns at the slow corner (1.08 V, 125 °C; +3.34 ns typical), hold +0.205 ns at the fast corner ([HANDOFF.md](HANDOFF.md)).
 
 **Evidence.** Every row is a CI job on the submitted commit (TODO-FILL commit):
 
@@ -89,7 +89,7 @@ link pulses), plus JTAG, SWD, PS/2 and CAN (TX, RX and ACK).
 | directed tests on the 64-word fallback memory | `test` / rtl (small-mem) | 18 / 18 (5 need 512 words) | TODO-FILL run |
 | the library on the golden model; timing listings | `test` / model | 83 / 83 | TODO-FILL run |
 | 62 waveforms judged by 50 sigrok decoders | `test` / model | 62 / 62 | TODO-FILL run |
-| GDS, precheck, timing at three corners | `gds` / gds, precheck, timing | setup +0.099 / hold +0.235 ns | TODO-FILL run |
+| GDS, precheck, timing at three corners | `gds` / gds, precheck, timing | setup +1.178 / hold +0.205 ns | TODO-FILL run |
 | gate level: directed tests, routed netlist | `gds` / gl_test | 31 / 31 | TODO-FILL run |
 | gate level: the protocol library | `gds` / gl_protocols | 67 / 67 | TODO-FILL run |
 | formal (barrel and program proofs) | `formal` | pass | TODO-FILL run |
@@ -106,8 +106,9 @@ repository and by CI.
 
 * **Not fabricated, and not run on an FPGA.** Everything is simulation of the RTL, its
   model and the routed layout.
-* **Timing margin**: met at 48 MHz at every corner, but only +0.099 ns of setup slack at the
-  slow corner (MarcosAsh reports +1.998 ns at the same clock), and 682 slew warnings there.
+* **Timing margin**: met at 48 MHz at every corner, with +1.178 ns of setup slack at the slow
+  corner (MarcosAsh reports +1.998 ns at the same clock); 19 cell inputs and 34 tape-SRAM
+  input pins are above their transition limits there.
 * **The blind trial is 18 protocols**; the leading entry ran 34
   ([COMPETITION.md](COMPETITION.md)), and eleven of Splice's 18 are register-map
   devices on I²C, SPI, Microwire or a 3-wire bus.

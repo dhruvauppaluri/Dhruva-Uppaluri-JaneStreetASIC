@@ -87,5 +87,5 @@
 
   <text x="20" y="420" font-size="14" fill="#222"><tspan font-weight="bold">102 programs, 63 protocol families</tspan> · USB enumeration with no CPU · a CAN node with ACK ·</text>
   <text x="20" y="440" font-size="14" fill="#222">devices served from the tape: 1-Wire, SPI flash, MDIO PHY, I²C EEPROM, DHT22, SSI, LIN, DMX512</text>
-  <text x="20" y="460" font-size="12" fill="#666">IHP SG13CMOS5L via Tiny Tapeout, 8×4 tiles, 48 MHz: 42.5k cells, 71 % utilization, zero DRC, LVS clean</text>
+  <text x="20" y="460" font-size="12" fill="#666">IHP SG13CMOS5L via Tiny Tapeout, 8×4 tiles, 48 MHz: 42.6k cells, 71 % utilization, zero DRC, LVS clean</text>
 </svg>

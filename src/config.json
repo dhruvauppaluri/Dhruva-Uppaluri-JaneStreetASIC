@@ -30,10 +30,11 @@
   "CLOCK_PERIOD": 20.8,
 
   "//": "Hold slack margin - Increase them in case you are getting hold violations.",
-  "//": "Splice: wider resizer margins and a design-repair pass after global routing.",
-  "//": "Measured against the stock margins (0.1/0.05 hold, 0.25/0.025 setup): hold",
-  "//": "slack +0.035 -> +0.235 ns (fast corner), setup +0.131 -> +0.099 ns (slow",
-  "//": "corner); setup margin 1.0 without the post-GRT repair missed setup (-0.07 ns).",
+  "//": "Splice: wider resizer margins, a design-repair pass after global routing, and a",
+  "//": "1.2 ns transition cap so the repair fixes the slow corner's 2-4 ns slews.",
+  "//": "Measured against the stock margins (0.1/0.05 hold, 0.25/0.025 setup, no cap):",
+  "//": "setup +0.131 -> +1.178 ns (slow corner), hold +0.035 -> +0.205 ns (fast corner),",
+  "//": "cell inputs over the library's transition limit 695 -> 19 (docs/HANDOFF.md).",
   "PL_RESIZER_HOLD_SLACK_MARGIN": 0.25,
   "GRT_RESIZER_HOLD_SLACK_MARGIN": 0.2,
   "PL_RESIZER_SETUP_SLACK_MARGIN": 1.0,
@@ -41,6 +42,7 @@
   "RUN_POST_GRT_DESIGN_REPAIR": true,
   "GRT_DESIGN_REPAIR_MAX_SLEW_PCT": 20,
   "GRT_DESIGN_REPAIR_MAX_CAP_PCT": 20,
+  "MAX_TRANSITION_CONSTRAINT": 1.2,
 
   "//": "RUN_LINTER, LINTER_INCLUDE_PDK_MODELS - Disabling the linter is not recommended!",
   "RUN_LINTER": 1,

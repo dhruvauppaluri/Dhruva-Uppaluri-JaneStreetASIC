@@ -6,7 +6,7 @@ Tapeout, 8×4 tiles, 48 MHz. Dhruva Uppaluri.*
 ![The routed Splice layout](img/layout.jpg)
 
 *The routed layout. Bottom left: the 512×64 SRAM that holds the state records. Top
-right: the 512×32 SRAM that holds the 2 KB tape. The rest is 42.5k standard cells: eight
+right: the 512×32 SRAM that holds the 2 KB tape. The rest is 42.6k standard cells: eight
 lanes, two bit engines, the pin router and the host interface.*
 
 **Watch:** a 94-second demo ([splice-demo.mp4](https://dhruvauppaluri.github.io/Dhruva-Uppaluri-JaneStreetASIC/playground/splice-demo.mp4)).
@@ -163,8 +163,8 @@ Details: [VERIFICATION.md](VERIFICATION.md).
 |---|---|
 | process | IHP SG13CMOS5L via Tiny Tapeout, 8×4 tiles |
 | memories | IHP 512×64 SRAM (records), IHP 512×32 SRAM (tape) |
-| logic | 42.5k standard cells, 71 % utilization |
-| timing at 48 MHz | setup +0.099 ns at the slow corner (1.08 V, 125 °C; +2.69 ns typical), hold +0.235 ns at the fast corner; the slow corner runs out at 48.3 MHz |
+| logic | 42.6k standard cells, 71 % utilization |
+| timing at 48 MHz | setup +1.178 ns at the slow corner (1.08 V, 125 °C; +3.34 ns typical), hold +0.205 ns at the fast corner; the slow corner would run to about 51 MHz |
 | sign-off | zero DRC (detailed router and the PDK's KLayout deck), LVS clean, no antenna violations, Tiny Tapeout precheck passed |
 
 Eight lanes did not fit at first. What made them fit: one 8-lane core instead of two

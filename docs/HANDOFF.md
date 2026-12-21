@@ -10,7 +10,7 @@ its tools keep the SETL name.
 **Splice routes.** The full Tiny Tapeout flow (LibreLane 3.1.0rc1, the same
 `tt_tool.py --harden` the GDS action runs) completes locally with zero
 detailed-routing violations, LVS clean ("Circuits match uniquely"), no
-antenna violations, and timing met at all three corners at 48 MHz (setup +0.099 ns at the slow corner (1.08 V, 125 °C; +2.69 ns typical), hold +0.235 ns at the fast corner): 42.5k standard
+antenna violations, and timing met at all three corners at 48 MHz (setup +1.178 ns at the slow corner (1.08 V, 125 °C; +3.34 ns typical), hold +0.205 ns at the fast corner): 42.6k standard
 cells, 71 % utilization, ~13.5 mW. Nothing was cut: eight lanes, two bit
 engines, CRC on every lane, links, the 512 x 64 record memory and the 2 KB
 tape are all there. The RTL is verified: 31 cocotb tests (RTL, on the IHP
@@ -151,26 +151,35 @@ joins VDD! to VDDARRAY!, which are both VPWR by design. VGND checks clean.
 (it also needs `VSRC_LOC_FILES` to mean anything in a tile).
 `physical/analysis/pgcheck.tcl` re-runs the check on any `.odb`.
 
-## Timing margin and slew (open, not blocking)
+## Timing margin and slew
 
-Two margin experiments on the routed layout, each a full CI run from the same RTL:
+Four margin experiments on the routed layout, each a full CI run from the same RTL
+(slew counted at the slow corner against the libraries' own limits, which is what
+LibreLane reports when no cap is set):
 
-| config | setup (slow corner) | hold (fast corner) | slow-corner slew / cap warnings | result |
-|---|---|---|---|---|
-| stock margins (hold 0.1/0.05, setup 0.25/0.025) | +0.131 ns | +0.035 ns | 695 / 95 | met |
-| setup margin 1.0, hold 0.25/0.2 | -0.073 ns | | | missed setup |
-| the same plus `RUN_POST_GRT_DESIGN_REPAIR` (20 % slew/cap margin) | +0.099 ns | +0.235 ns | 682 / 97 | met, **used** |
+| config | setup (slow) | hold (fast) | cell inputs over the slew limit | max-cap | result |
+|---|---|---|---|---|---|
+| A: stock margins (hold 0.1/0.05, setup 0.25/0.025) | +0.131 ns | +0.035 ns | 695 | 95 | met |
+| B: setup margin 1.0, hold 0.25/0.2 | -0.073 ns | | | | missed setup |
+| C: B plus `RUN_POST_GRT_DESIGN_REPAIR` (20 % slew/cap margin) | +0.099 ns | +0.235 ns | 647 | 97 | met |
+| D: C plus `MAX_TRANSITION_CONSTRAINT` 1.2 ns | **+1.178 ns** | +0.205 ns | **19** | 50 | met, **used** |
 
-The third config buys seven times the hold margin for 32 ps of setup and about 3,900
-repair buffers (42.5k cells, 71 % utilization). The worst setup path runs from the host's
-register-write address through the RUN decode into a lane's `start` and on through the
-lane's next-state logic; every buffer on it is a size-1 cell driving 2 to 3 ns
-transitions at the slow corner. The remaining slew warnings are cell inputs above the
-library's 2.5 ns limit at the slow corner (34 at fast, 55 at typical). Earlier, tighter
-repair targets without the post-route repair (1.2 ns / 0.2 pF, 30 % margins, buffered
-wires over 500 µm) cost 0.76 ns of setup and left more warnings (894). Registering the
-host's write bus would take most of the worst path out, at the cost of one clock of write
-latency that the model and the timing listings would have to follow.
+(A 0.75 ns cap did not finish in CI.) The libraries' slow-corner transition limit is
+2.5 ns, and nothing asked the resizer to stay far below it: the worst path (the host's
+register-write address through the RUN decode into a lane's `start`, then through the
+lane's next-state logic) was a chain of size-1 buffers each driving 2 to 3 ns
+transitions. The 1.2 ns cap makes the repair upsize and split them, for about 4,000
+repair buffers in all (42.6k cells, 71 % utilization). LibreLane now counts 2,738
+"violations" because it measures against the 1.2 ns cap; against the libraries' limits
+19 cell inputs and 34 pins of the tape SRAM (its inputs have a 0.6 ns limit; worst 1.56
+ns) remain. Recount with OpenSTA, `report_check_types -max_slew -violators`, on the
+submission's netlist and SPEF at the slow corner.
+
+Earlier, tighter repair targets without the post-route repair (1.2 ns / 0.2 pF, 30 %
+margins, buffered wires over 500 µm) cost 0.76 ns of setup instead; the post-route
+repair is what makes the cap pay. Registering the host's write bus would take the
+worst path out entirely, at the cost of one clock of write latency that the model and
+the timing listings would have to follow.
 
 ## If it ever needs more margin
 

@@ -87,9 +87,9 @@ Details and the CI runs: [docs/SUBMISSION.md](docs/SUBMISSION.md) and
 
 ## It fits
 
-The full Tiny Tapeout flow completes in the 8×4 tile: 42.5k cells at 71 % utilization
+The full Tiny Tapeout flow completes in the 8×4 tile: 42.6k cells at 71 % utilization
 beside two SRAM macros, zero DRC (detailed router and the PDK's KLayout deck), LVS clean,
-the precheck passing. Timing at 48 MHz: setup +0.099 ns at the slow corner (1.08 V, 125 °C; +2.69 ns typical), hold +0.235 ns at the fast corner. How it was made routable:
+the precheck passing. Timing at 48 MHz: setup +1.178 ns at the slow corner (1.08 V, 125 °C; +3.34 ns typical), hold +0.205 ns at the fast corner. How it was made routable:
 [docs/HANDOFF.md](docs/HANDOFF.md).
 
 The chip has not been fabricated; nothing here has run on silicon or an FPGA yet. The
