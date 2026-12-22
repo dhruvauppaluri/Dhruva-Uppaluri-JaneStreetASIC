@@ -171,7 +171,7 @@ Eight lanes did not fit at first. What made them fit: one 8-lane core instead of
 cores, a single 512×64 record SRAM with its pin face toward the logic, configuration
 registers as clock-gated latches (half the area of flip-flops with hold multiplexers),
 hierarchy-first synthesis, and SRAM placement and power stripes that leave the router
-room ([HANDOFF.md](HANDOFF.md)).
+room ([PHYSICAL.md](PHYSICAL.md)).
 
 ## 7. What it is not, yet
 

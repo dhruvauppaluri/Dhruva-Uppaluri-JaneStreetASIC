@@ -2,13 +2,10 @@
 
 **Eighteen of eighteen pass, in two rounds.** Round 2 is [below](#round-2-twelve-more-twelve-pass).
 
-**The briefs.** Every author was a fresh Claude agent given one brief: the generic one
-for each round ([round 1](briefs/blind_brief.md), [round 2](briefs/blind_brief2.md)) with
-the protocol's name filled in. The exact brief each author received is in
-[briefs/](briefs/) (the local checkout path is shown as `<checkout>`). The rules about
-which files an author could open were followed on trust; the briefs show what was
-allowed. Each author's reported result, records and documentation gaps are in the
-tables below.
+**The authors.** Every author was a fresh AI agent given only the documents, the tools
+and the name of one protocol. The rules about which files an author could open
+([README.md](README.md#authors)) were followed on trust. Each author's reported result,
+records and documentation gaps are in the tables below.
 
 ## Round 1: six of six
 

@@ -34,7 +34,7 @@
   "//": "1.2 ns transition cap so the repair fixes the slow corner's 2-4 ns slews.",
   "//": "Measured against the stock margins (0.1/0.05 hold, 0.25/0.025 setup, no cap):",
   "//": "setup +0.131 -> +1.178 ns (slow corner), hold +0.035 -> +0.205 ns (fast corner),",
-  "//": "cell inputs over the library's transition limit 695 -> 19 (docs/HANDOFF.md).",
+  "//": "cell inputs over the library's transition limit 695 -> 19 (docs/PHYSICAL.md).",
   "PL_RESIZER_HOLD_SLACK_MARGIN": 0.25,
   "GRT_RESIZER_HOLD_SLACK_MARGIN": 0.2,
   "PL_RESIZER_SETUP_SLACK_MARGIN": 1.0,

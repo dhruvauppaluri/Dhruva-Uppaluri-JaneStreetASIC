@@ -1,4 +1,4 @@
-# NEGATIVE RESULT, kept for reference (docs/HANDOFF.md): fencing each lane into a
+# NEGATIVE RESULT, kept for reference (docs/PHYSICAL.md): fencing each lane into a
 # power-domain region made the lanes compact but raised first-pass overflow.
 
 # regplace.py: replay global + detailed placement on a pre-placement odb, optionally

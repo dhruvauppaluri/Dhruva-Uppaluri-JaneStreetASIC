@@ -169,7 +169,7 @@ Five independent views, detailed in [VERIFICATION.md](VERIFICATION.md):
 | Fallback clock | the same design at 30 ns (33 MHz): slow-corner setup slack +11.0 ns |
 | Gate-level simulation | 23/23 directed tests pass on the routed 48 MHz netlist with the IHP SRAM macro models, including USB low-speed at exactly 1.5 Mb/s |
 
-## Limitations (honest list)
+## Limitations
 
 * The FIFOs are 16 deep. A capture survives a host that services the FIFO at least once
   per 8 capture events (a byte, START or STOP: about 700 µs at 100 kHz I²C, 180 µs at
@@ -195,9 +195,4 @@ Five independent views, detailed in [VERIFICATION.md](VERIFICATION.md):
 * No silicon exists yet. Pad timing and the CMOS5L SRAM power scheme are unproven on
   this process. That is why a fallback build exists.
 
-## Use of AI
-
-The design, model, toolchain, tests, formal harnesses and documents were developed
-with an AI assistant (Claude, by Anthropic) working in a terminal under the author's
-direction. The author chose the direction, reviewed results, and owns the submission.
-Every claim in these documents is backed by a test or proof that runs in this repository.
+AI use, for both generations: [WRITEUP.md, section 8](WRITEUP.md#8-tools-and-ai-use).

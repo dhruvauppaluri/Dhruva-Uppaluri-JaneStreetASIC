@@ -61,7 +61,7 @@ every state's exact duration, read off its record.
   path).
 - **Written blind.** In two rounds, a public random beacon drew 18 protocols from
   sigrok's catalogue after each pool and its rules were committed; each was written by a
-  fresh Claude agent that had only these documents and the tools. **All 18 pass**
+  fresh AI agent that had only these documents and the tools. **All 18 pass**
   ([docs/blind/RESULTS.md](docs/blind/RESULTS.md)).
 
 ![USB enumeration decoded by sigrok](docs/img/usb.png)
@@ -90,7 +90,7 @@ Details and the CI runs: [docs/SUBMISSION.md](docs/SUBMISSION.md) and
 The full Tiny Tapeout flow completes in the 8×4 tile: 42.6k cells at 71 % utilization
 beside two SRAM macros, zero DRC (detailed router and the PDK's KLayout deck), LVS clean,
 the precheck passing. Timing at 48 MHz: setup +1.178 ns at the slow corner (1.08 V, 125 °C; +3.34 ns typical), hold +0.205 ns at the fast corner. How it was made routable:
-[docs/HANDOFF.md](docs/HANDOFF.md).
+[docs/PHYSICAL.md](docs/PHYSICAL.md).
 
 The chip has not been fabricated; nothing here has run on silicon or an FPGA yet. The
 [bring-up plan](docs/BRINGUP.md) says how it will be tested.
@@ -107,7 +107,7 @@ The chip has not been fabricated; nothing here has run on silicon or an FPGA yet
 | Add a protocol | [docs/TUTORIAL.md](docs/TUTORIAL.md) |
 | Verification; waveforms judged by sigrok; stress | [VERIFICATION](docs/VERIFICATION.md) · [SIGROK](docs/SIGROK.md) · [STRESS](docs/STRESS.md) |
 | Why this design; how it compares | [docs/DESIGN.md](docs/DESIGN.md) · [docs/COMPETITION.md](docs/COMPETITION.md) |
-| Physical design, and how to rerun it | [docs/HANDOFF.md](docs/HANDOFF.md) |
+| Physical design, and how to rerun it | [docs/PHYSICAL.md](docs/PHYSICAL.md) |
 | Bring-up plan; learn-and-impersonate demo | [docs/BRINGUP.md](docs/BRINGUP.md) · [docs/DEMO.md](docs/DEMO.md) |
 | Status and run history | [docs/STATUS.md](docs/STATUS.md) |
 | The first generation, SETL 1 (history) | [docs/WRITEUP_SETL1.md](docs/WRITEUP_SETL1.md) |

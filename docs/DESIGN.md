@@ -109,7 +109,7 @@ measurement showed that per-lane logic, not memory, was the limit, so Splice bec
 one 8-lane core, with the bit engines carrying the line rate so the slower tick of
 8-lane mode costs little. Later, the two 512×32 record SRAMs became one 512×64 macro
 (one pin face toward the logic), and the configuration registers became clock-gated
-latches, which is what let eight lanes route in the tile ([HANDOFF.md](HANDOFF.md)).
+latches, which is what let eight lanes route in the tile ([PHYSICAL.md](PHYSICAL.md)).
 
 | | SETL 1 | Splice at the decision (synthesis) | Splice as routed |
 |---|---|---|---|
@@ -154,10 +154,10 @@ test failed.
   fetching in 8-lane mode) did not finish within a 25-minute run (BMC depth 92 of
   160). That is still open.
 
-## 5. What is not done (honest list)
+## 5. What is not done
 
 * **Physical design**: Splice routes in CI: zero DRC, LVS clean, the Tiny Tapeout
-  precheck passes ([HANDOFF.md](HANDOFF.md), [SUBMISSION.md](SUBMISSION.md) for the run).
+  precheck passes ([PHYSICAL.md](PHYSICAL.md), [SUBMISSION.md](SUBMISSION.md) for the run).
   Timing is met at 48 MHz at all three corners: +1.178 ns setup at the slow corner, +0.205 ns
   hold at the fast one; 19 cell inputs and 34 tape-SRAM pins stay above their transition limits.
 * **Gate-level simulation**: 31 / 31 directed tests and all 67 protocol tests (48 library, 19 blind) on the routed netlist, in CI. Gate level has no lockstep model; the tests check the

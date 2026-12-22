@@ -15,8 +15,8 @@ Delivery (both ways), ISO 7816, NMEA 0183, DCC. How a protocol is written:
 
 **Tested blind, twice.** In two rounds a public random beacon (drand) drew 18
 protocols from sigrok's catalogue, each round after its pool, count and rule were
-committed. Each was written by a fresh Claude agent that had only the documents and
-tools ([the briefs](blind/briefs/)).
+committed. Each was written by a fresh AI agent that had only the documents and
+tools.
 **All 18 pass** the golden model, sigrok's own decoder and the RTL in lockstep
 ([blind/RESULTS.md](blind/RESULTS.md)). Most make the chip the device itself: a
 DS1307 that keeps time, an AC'97 controller at the real 12.288 MHz bit clock, a
@@ -76,7 +76,7 @@ link pulses), plus JTAG, SWD, PS/2 and CAN (TX, RX and ACK).
   ([COVERAGE.md](COVERAGE.md)).
 * Physical design closed in the full 8×4 slot: 42.6k cells and two SRAMs at
   71 % utilization, zero DRC, LVS clean, Tiny Tapeout precheck passing in CI;
-  timing at 48 MHz: setup +1.178 ns at the slow corner (1.08 V, 125 °C; +3.34 ns typical), hold +0.205 ns at the fast corner ([HANDOFF.md](HANDOFF.md)).
+  timing at 48 MHz: setup +1.178 ns at the slow corner (1.08 V, 125 °C; +3.34 ns typical), hold +0.205 ns at the fast corner ([PHYSICAL.md](PHYSICAL.md)).
 
 **Evidence.** Every row is a CI job on the submitted commit (TODO-FILL commit):
 
@@ -97,10 +97,9 @@ link pulses), plus JTAG, SWD, PS/2 and CAN (TX, RX and ACK).
 ## 5. Tools and AI use
 
 Verilog, Python (model, assembler, tests, cocotb), Icarus, SymbiYosys,
-LibreLane/OpenROAD, KLayout, sigrok. The design, programs, tests and
-documents were developed with Claude (Anthropic) as an AI assistant under the
-author's direction; every result here is reproduced by the scripts in the
-repository and by CI.
+LibreLane/OpenROAD, KLayout, sigrok. How AI tools were used is described in the
+[write-up](WRITEUP.md#8-tools-and-ai-use). Every result here is reproduced by the
+scripts in the repository and by CI.
 
 ## What it is not (yet)
 

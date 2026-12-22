@@ -270,8 +270,3 @@ by the gate-level simulations above. Details: [formal/equiv/README.md](../formal
 * The barrel proof's 8-lane non-vacuity witness (section 4).
 * The last quarter of the netlist-vs-RTL equivalence (section 5).
 * FPGA and silicon bring-up ([BRINGUP.md](BRINGUP.md)).
-
-## AI use
-
-This design, its model, toolchain, tests and documentation were written with the help of an
-AI assistant (Claude). The human author reviewed and directed the work.

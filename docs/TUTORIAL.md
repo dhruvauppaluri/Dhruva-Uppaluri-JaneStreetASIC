@@ -127,3 +127,27 @@ c.run(1); c.push(0, [0xA5])
 
 That's the whole loop. A protocol the chip has no logic for becomes eleven records and
 a few register writes.
+
+## Adding a program to the library
+
+1. Write `programs/<name>.setl` (or a `gen_<name>.py` for repetitive graphs;
+   add it to `programs/Makefile`). Limits to know: one IMM per record
+   (`cnt=N`, `timer=N`, `ld N` and the special ops share it), one branch
+   condition per state, `tape rd`/`tape lut` land on the next tick, light lanes
+   have 4-deep FIFOs and a 16-bit CRC (a narrower CRC works left-aligned).
+2. Add a generator test to `test/protocols.py` (`@protocol`): it drives the chip
+   through `test/protobench.py`; device models and decoders go in
+   `test/protodec.py` and must not share code with the program.
+3. `cd test && python -m pytest -q test_protocols_model.py -k <name>` (the
+   model, seconds), then `make COCOTB_TEST_MODULES=test_protocols
+   COCOTB_TEST_FILTER=test_<name>` (the RTL with the model in lockstep; the
+   filter cannot contain `|`).
+4. Add the family to `FAMILY` (and `HOSTLESS`) in `tools/setl/catalog.py`,
+   regenerate PROTOCOLS.md, add a row to VERIFICATION.md.
+5. To have sigrok judge it, call `b.judge(...)` at the end of the test
+   (see its docstring: `ns_per_cycle` is per clock) and run
+   `cd test && python3 sigrok_judge.py > ../docs/SIGROK.md` (native sigrok-cli,
+   or the `splice-sigrok` Docker image).
+6. Before pushing, also run it on the IHP SRAM models (`make SETL_MEM=ihp
+   COCOTB_TEST_MODULES=test_protocols COCOTB_TEST_FILTER=test_<name>`):
+   unwritten memory is X there, which catches prefetches of unwritten tape.
