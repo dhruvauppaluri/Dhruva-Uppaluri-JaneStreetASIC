@@ -43,6 +43,12 @@ jobs:
             echo "=================== $f"
             head -c 20000 "$f"
           done
+      - name: No antenna violations
+        # LibreLane only reports them, and the precheck's KLayout deck has no antenna rules
+        run: |
+          grep -E '^antenna__violating__(nets|pins),' logs/runs/wokwi/final/metrics.csv
+          # the CSV has CRLF line endings
+          tr -d '\r' < logs/runs/wokwi/final/metrics.csv | grep -x 'antenna__violating__nets,0'
 
   precheck:
     needs: gds

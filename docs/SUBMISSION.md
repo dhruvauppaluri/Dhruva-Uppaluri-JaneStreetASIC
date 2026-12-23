@@ -75,26 +75,25 @@ link pulses), plus JTAG, SWD, PS/2 and CAN (TX, RX and ACK).
   against the RTL (partial: 5,111 of 6,852 points proven, [formal/equiv](../formal/equiv/README.md)), and an instruction-set coverage report
   ([COVERAGE.md](COVERAGE.md)).
 * Physical design closed in the full 8×4 slot: 42.6k cells and two SRAMs at
-  71 % utilization, zero DRC, LVS clean, Tiny Tapeout precheck passing in CI,
-  one antenna violation left ([PHYSICAL.md](PHYSICAL.md#other-open-items));
-  timing at 48 MHz: setup +1.178 ns at the slow corner (1.08 V, 125 °C; +3.34 ns typical), hold +0.205 ns at the fast corner ([PHYSICAL.md](PHYSICAL.md)).
+  71 % utilization, zero DRC, LVS clean, no antenna violations, Tiny Tapeout precheck
+  passing in CI; timing at 48 MHz: setup +1.178 ns at the slow corner (1.08 V, 125 °C; +3.34 ns typical), hold +0.205 ns at the fast corner ([PHYSICAL.md](PHYSICAL.md)).
 
-**Evidence.** Every row is a CI job on commit [`56a48c3`](https://github.com/dhruvauppaluri/Dhruva-Uppaluri-JaneStreetASIC/commit/56a48c3).
+**Evidence.** Every row is a CI job on commit [`a976b49`](https://github.com/dhruvauppaluri/Dhruva-Uppaluri-JaneStreetASIC/commit/a976b49).
 Later commits change no RTL, layout setting or test:
 
 | what | where it runs | result | run |
 |---|---|---|---|
-| 31 directed tests, RTL + model in lockstep | `test` / rtl (directed) | 31 / 31 (+ random co-simulation) | [50794675257](https://github.com/dhruvauppaluri/Dhruva-Uppaluri-JaneStreetASIC/actions/runs/50794675257) |
-| 48 library tests, RTL + model in lockstep | `test` / rtl (protocols) | 48 / 48 | [50794675257](https://github.com/dhruvauppaluri/Dhruva-Uppaluri-JaneStreetASIC/actions/runs/50794675257) |
-| 19 blind-trial tests, RTL + model in lockstep | `test` / rtl (blind) | 19 / 19 | [50794675257](https://github.com/dhruvauppaluri/Dhruva-Uppaluri-JaneStreetASIC/actions/runs/50794675257) |
-| the same 67 on the IHP SRAM macro models | `test` / rtl (ihp-protocols, ihp-blind) | 67 / 67 | [50794675257](https://github.com/dhruvauppaluri/Dhruva-Uppaluri-JaneStreetASIC/actions/runs/50794675257) |
-| directed tests on the 64-word fallback memory | `test` / rtl (small-mem) | 18 / 18 (5 need 512 words) | [50794675257](https://github.com/dhruvauppaluri/Dhruva-Uppaluri-JaneStreetASIC/actions/runs/50794675257) |
-| the library on the golden model; timing listings | `test` / model | 83 / 83 | [50794675257](https://github.com/dhruvauppaluri/Dhruva-Uppaluri-JaneStreetASIC/actions/runs/50794675257) |
-| 62 waveforms judged by 50 sigrok decoders | `test` / model | 62 / 62 | [50794675257](https://github.com/dhruvauppaluri/Dhruva-Uppaluri-JaneStreetASIC/actions/runs/50794675257) |
-| GDS, precheck, timing at three corners | `gds` / gds, precheck, timing | setup +1.178 / hold +0.205 ns | [50794675365](https://github.com/dhruvauppaluri/Dhruva-Uppaluri-JaneStreetASIC/actions/runs/50794675365) |
-| gate level: directed tests, routed netlist | `gds` / gl_test | 31 / 31 | [50794675365](https://github.com/dhruvauppaluri/Dhruva-Uppaluri-JaneStreetASIC/actions/runs/50794675365) |
-| gate level: the protocol library | `gds` / gl_protocols | 67 / 67 | [50794675365](https://github.com/dhruvauppaluri/Dhruva-Uppaluri-JaneStreetASIC/actions/runs/50794675365) |
-| formal (barrel and program proofs) | `formal` | pass | [50794675397](https://github.com/dhruvauppaluri/Dhruva-Uppaluri-JaneStreetASIC/actions/runs/50794675397) |
+| 31 directed tests, RTL + model in lockstep | `test` / rtl (directed) | 31 / 31 (+ random co-simulation) | [51265107089](https://github.com/dhruvauppaluri/Dhruva-Uppaluri-JaneStreetASIC/actions/runs/51265107089) |
+| 48 library tests, RTL + model in lockstep | `test` / rtl (protocols) | 48 / 48 | [51265107089](https://github.com/dhruvauppaluri/Dhruva-Uppaluri-JaneStreetASIC/actions/runs/51265107089) |
+| 19 blind-trial tests, RTL + model in lockstep | `test` / rtl (blind) | 19 / 19 | [51265107089](https://github.com/dhruvauppaluri/Dhruva-Uppaluri-JaneStreetASIC/actions/runs/51265107089) |
+| the same 67 on the IHP SRAM macro models | `test` / rtl (ihp-protocols, ihp-blind) | 67 / 67 | [51265107089](https://github.com/dhruvauppaluri/Dhruva-Uppaluri-JaneStreetASIC/actions/runs/51265107089) |
+| directed tests on the 64-word fallback memory | `test` / rtl (small-mem) | 18 / 18 (5 need 512 words) | [51265107089](https://github.com/dhruvauppaluri/Dhruva-Uppaluri-JaneStreetASIC/actions/runs/51265107089) |
+| the library on the golden model; timing listings | `test` / model | 83 / 83 | [51265107089](https://github.com/dhruvauppaluri/Dhruva-Uppaluri-JaneStreetASIC/actions/runs/51265107089) |
+| 62 waveforms judged by 50 sigrok decoders | `test` / model | 62 / 62 | [51265107089](https://github.com/dhruvauppaluri/Dhruva-Uppaluri-JaneStreetASIC/actions/runs/51265107089) |
+| GDS, precheck, timing at three corners | `gds` / gds, precheck, timing | setup +1.178 / hold +0.205 ns | [51265106882](https://github.com/dhruvauppaluri/Dhruva-Uppaluri-JaneStreetASIC/actions/runs/51265106882) |
+| gate level: directed tests, routed netlist | `gds` / gl_test | 31 / 31 | [51265106882](https://github.com/dhruvauppaluri/Dhruva-Uppaluri-JaneStreetASIC/actions/runs/51265106882) |
+| gate level: the protocol library | `gds` / gl_protocols | 67 / 67 | [51265106882](https://github.com/dhruvauppaluri/Dhruva-Uppaluri-JaneStreetASIC/actions/runs/51265106882) |
+| formal (barrel and program proofs) | `formal` | pass | [51265106894](https://github.com/dhruvauppaluri/Dhruva-Uppaluri-JaneStreetASIC/actions/runs/51265106894) |
 
 ## 5. Tools and AI use
 

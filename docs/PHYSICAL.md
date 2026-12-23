@@ -8,8 +8,8 @@ its tools keep the SETL name.
 
 **Splice routes.** The full Tiny Tapeout flow (LibreLane 3.1.0rc1, the same
 `tt_tool.py --harden` the GDS action runs) completes with zero
-detailed-routing violations, LVS clean ("Circuits match uniquely"), one
-antenna violation (below), and timing met at all three corners at 48 MHz (setup +1.178 ns at the slow corner (1.08 V, 125 °C; +3.34 ns typical), hold +0.205 ns at the fast corner): 42.6k standard
+detailed-routing violations, LVS clean ("Circuits match uniquely"), no
+antenna violations, and timing met at all three corners at 48 MHz (setup +1.178 ns at the slow corner (1.08 V, 125 °C; +3.34 ns typical), hold +0.205 ns at the fast corner): 42.6k standard
 cells, 71 % utilization, ~13.5 mW. Nothing was cut: eight lanes, two bit
 engines, CRC on every lane, links, the 512 x 64 record memory and the 2 KB
 tape are all there. The RTL is verified: 31 cocotb tests (RTL, on the IHP
@@ -90,7 +90,7 @@ LibreLane reports when no cap is set):
 register-write address through the RUN decode into a lane's `start`, then through the
 lane's next-state logic) was a chain of size-1 buffers each driving 2 to 3 ns
 transitions. The 1.2 ns cap makes the repair upsize and split them, for about 4,000
-repair buffers in all (42.6k cells, 71 % utilization). LibreLane now counts 2,738
+repair buffers in all (42.6k cells, 71 % utilization). LibreLane now counts 2,742
 "violations" because it measures against the 1.2 ns cap; against the libraries' limits
 19 cell inputs and 34 pins of the tape SRAM (its inputs have a 0.6 ns limit; worst 1.56
 ns) remain. Recount with OpenSTA, `report_check_types -max_slew -violators`, on the
@@ -130,10 +130,14 @@ On any step's database (paths under `runs/wokwi/`):
 `netlab.py` and `spans.py` run with `openroad -python` and the same `ODB`
 variable.
 
-## Other open items
+## Antennas
 
-* **One antenna violation** (one pin on one net) is left in the routed layout.
-  The repair inserts diodes and re-routes, 84 -> 10 -> 2 -> 1 violating nets, and stops at
-  LibreLane's default of three rounds. LibreLane reports it without failing the flow, and the KLayout deck in the Tiny
-  Tapeout precheck has no antenna rules, so a green CI run does not cover it. The
-  two submission layouts before this one (`cd50561`, `1f6f647`) had none.
+The routed layout has no antenna violations. With the 1.2 ns transition cap,
+LibreLane's default of three post-route repair rounds stopped one net short
+(84 -> 10 -> 2 -> 1 violating nets: the input of a hold buffer, 287 against a limit of
+200 on Metal3). `DRT_ANTENNA_REPAIR_ITERS` 10 lets it finish, and the fourth round clears
+it. The netlist differs from the three-round one by a single diode, with the same slacks.
+
+LibreLane only reports antenna violations, and the KLayout deck in the Tiny Tapeout
+precheck has no antenna rules, so the `timing` job in `gds.yaml` fails if the final
+metrics count any.

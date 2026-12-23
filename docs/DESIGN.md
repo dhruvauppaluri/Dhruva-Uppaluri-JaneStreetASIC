@@ -157,7 +157,6 @@ test failed.
 
 * **Physical design**: Splice routes in CI: zero DRC, LVS clean, the Tiny Tapeout
   precheck passes ([PHYSICAL.md](PHYSICAL.md), [SUBMISSION.md](SUBMISSION.md) for the run).
-  One antenna violation is left ([PHYSICAL.md](PHYSICAL.md#other-open-items)).
   Timing is met at 48 MHz at all three corners: +1.178 ns setup at the slow corner, +0.205 ns
   hold at the fast one; 19 cell inputs and 34 tape-SRAM pins stay above their transition limits.
 * **Gate-level simulation**: 31 / 31 directed tests and all 67 protocol tests (48 library, 19 blind) on the routed netlist, in CI. Gate level has no lockstep model; the tests check the

@@ -165,7 +165,7 @@ Details: [VERIFICATION.md](VERIFICATION.md).
 | memories | IHP 512×64 SRAM (records), IHP 512×32 SRAM (tape) |
 | logic | 42.6k standard cells, 71 % utilization |
 | timing at 48 MHz | setup +1.178 ns at the slow corner (1.08 V, 125 °C; +3.34 ns typical), hold +0.205 ns at the fast corner; the slow corner would run to about 51 MHz |
-| sign-off | zero DRC (detailed router and the PDK's KLayout deck), LVS clean, Tiny Tapeout precheck passed; one antenna violation ([PHYSICAL.md](PHYSICAL.md#other-open-items)) |
+| sign-off | zero DRC (detailed router and the PDK's KLayout deck), LVS clean, no antenna violations, Tiny Tapeout precheck passed |
 
 Eight lanes did not fit at first. What made them fit: one 8-lane core instead of two
 cores, a single 512×64 record SRAM with its pin face toward the logic, configuration
