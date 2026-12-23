@@ -151,7 +151,7 @@ pins and checks the pins with a decoder or device model written separately.
 | gate level | the routed netlist with the IHP SRAM models | 31 / 31 directed and 67 / 67 protocol tests, in CI |
 | random co-simulation | random programs, pins, host traffic, all eight lanes and three barrel widths | 80 seeds, about 11 million clocks, zero mismatches |
 | stress | seven receivers swept against senders with a clock error; eight protocols at once | [STRESS.md](STRESS.md) |
-| formal | the barrel never stalls a lane (unbounded); UART, SPI and I²C programs (bounded) | proved; the 8-lane non-vacuity witness is open |
+| formal | the barrel never stalls a lane (unbounded); UART, SPI and I²C programs (bounded) | proved; the barrel proof's 8-lane non-vacuity witness is found at depth 107 |
 | equivalence | routed netlist against the RTL, register by register (Yosys) | partial: 5,111 of 6,852 points proven (75%); the rest is covered by gate-level simulation ([formal/equiv](../formal/equiv/README.md)) |
 
 All of it runs in CI on every push; [SUBMISSION.md](SUBMISSION.md) links the runs.
@@ -165,7 +165,7 @@ Details: [VERIFICATION.md](VERIFICATION.md).
 | memories | IHP 512×64 SRAM (records), IHP 512×32 SRAM (tape) |
 | logic | 42.6k standard cells, 71 % utilization |
 | timing at 48 MHz | setup +1.178 ns at the slow corner (1.08 V, 125 °C; +3.34 ns typical), hold +0.205 ns at the fast corner; the slow corner would run to about 51 MHz |
-| sign-off | zero DRC (detailed router and the PDK's KLayout deck), LVS clean, no antenna violations, Tiny Tapeout precheck passed |
+| sign-off | zero DRC (detailed router and the PDK's KLayout deck), LVS clean, Tiny Tapeout precheck passed; one antenna violation ([PHYSICAL.md](PHYSICAL.md#other-open-items)) |
 
 Eight lanes did not fit at first. What made them fit: one 8-lane core instead of two
 cores, a single 512×64 record SRAM with its pin face toward the logic, configuration

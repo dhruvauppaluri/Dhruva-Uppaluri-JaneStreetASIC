@@ -8,8 +8,8 @@ its tools keep the SETL name.
 
 **Splice routes.** The full Tiny Tapeout flow (LibreLane 3.1.0rc1, the same
 `tt_tool.py --harden` the GDS action runs) completes with zero
-detailed-routing violations, LVS clean ("Circuits match uniquely"), no
-antenna violations, and timing met at all three corners at 48 MHz (setup +1.178 ns at the slow corner (1.08 V, 125 °C; +3.34 ns typical), hold +0.205 ns at the fast corner): 42.6k standard
+detailed-routing violations, LVS clean ("Circuits match uniquely"), one
+antenna violation (below), and timing met at all three corners at 48 MHz (setup +1.178 ns at the slow corner (1.08 V, 125 °C; +3.34 ns typical), hold +0.205 ns at the fast corner): 42.6k standard
 cells, 71 % utilization, ~13.5 mW. Nothing was cut: eight lanes, two bit
 engines, CRC on every lane, links, the 512 x 64 record memory and the 2 KB
 tape are all there. The RTL is verified: 31 cocotb tests (RTL, on the IHP
@@ -132,5 +132,8 @@ variable.
 
 ## Other open items
 
-* Barrel formal proof: the 8-lane non-vacuity witness (lane 7 fetching in
-  8-lane mode) did not finish (BMC depth 92 of 160 in 25 minutes).
+* **One antenna violation** (one pin on one net) is left in the routed layout.
+  The repair inserts diodes and re-routes, 84 -> 10 -> 2 -> 1 violating nets, and stops at
+  LibreLane's default of three rounds. LibreLane reports it without failing the flow, and the KLayout deck in the Tiny
+  Tapeout precheck has no antenna rules, so a green CI run does not cover it. The
+  two submission layouts before this one (`cd50561`, `1f6f647`) had none.

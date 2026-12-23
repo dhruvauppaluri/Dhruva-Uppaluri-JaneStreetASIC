@@ -151,20 +151,19 @@ test failed.
   (their reachability checks fail, as they must). The unbounded barrel proof
   (PDR, whole chip, free host and pins, arbitrary memory contents) passes in
   44 s and now also covers the tape port. Its non-vacuity witness (lane 7
-  fetching in 8-lane mode) did not finish within a 25-minute run (BMC depth 92 of
-  160). That is still open.
+  fetching in 8-lane mode) is found at BMC depth 107, after about two hours in CI.
 
 ## 5. What is not done
 
 * **Physical design**: Splice routes in CI: zero DRC, LVS clean, the Tiny Tapeout
   precheck passes ([PHYSICAL.md](PHYSICAL.md), [SUBMISSION.md](SUBMISSION.md) for the run).
+  One antenna violation is left ([PHYSICAL.md](PHYSICAL.md#other-open-items)).
   Timing is met at 48 MHz at all three corners: +1.178 ns setup at the slow corner, +0.205 ns
   hold at the fast one; 19 cell inputs and 34 tape-SRAM pins stay above their transition limits.
 * **Gate-level simulation**: 31 / 31 directed tests and all 67 protocol tests (48 library, 19 blind) on the routed netlist, in CI. Gate level has no lockstep model; the tests check the
   pins with their own decoders.
 * **Equivalence**: the routed netlist is proven equal to the RTL at 5,111 of 6,852 points (75%, [formal/equiv](../formal/equiv/README.md)); the open points are latch D inputs and lane and host control state that four-step induction does not close.
-* **Formal**: the barrel proof's non-vacuity witness in 8-lane mode (lane 7 fetching)
-  did not finish within a 25-minute run (BMC depth 92 of 160). The program proofs are
+* **Formal**: the program proofs are
   bounded and cover the UART, SPI and I²C programs only.
 * USB: the chip now enumerates as a full-speed device with no CPU and no host
   in the loop (`usb_dev.setl` + `usb_ctl.setl`, 211 records; test

@@ -225,16 +225,15 @@ ABC's PDR proves, for all time:
 Together these are the architecture's determinism claim: a lane can change state on
 every one of its ticks, whatever the other lanes and the host do. The proof covers all
 eight lanes, the three barrel widths and the tape port, and takes about 44 s. A
-reachability check (lane 3 receiving a record in 4-lane mode, which needs real SPI
-configuration traffic) shows it is not vacuous there. **Open:** the same witness in
-8-lane mode (lane 7 fetching) did not finish within a 25-minute run (BMC depth 92 of
-160).
+reachability check (lane 7 receiving a record in 8-lane mode, which needs real SPI
+configuration traffic) shows it is not vacuous: the solver reaches that state at depth
+107 of 160, after about two hours in the `formal` CI job.
 
 The protocol-level proofs above stay bounded. PDR on the full lane datapath with a
 protocol monitor did not converge within 30 minutes.
 
 ```
-cd formal && make                 # about 7 minutes; needs yosys, sby, yosys-abc
+cd formal && make                 # about 2 hours, nearly all of it the 8-lane witness; needs yosys, sby, yosys-abc
 python3 cex.py <task_dir> sig...  # print a counterexample (no SMT solver needed)
 ```
 
@@ -267,6 +266,5 @@ by the gate-level simulations above. Details: [formal/equiv/README.md](../formal
 ## Not yet done
 
 * Unbounded versions of the program-level proofs.
-* The barrel proof's 8-lane non-vacuity witness (section 4).
 * The last quarter of the netlist-vs-RTL equivalence (section 5).
 * FPGA and silicon bring-up ([BRINGUP.md](BRINGUP.md)).

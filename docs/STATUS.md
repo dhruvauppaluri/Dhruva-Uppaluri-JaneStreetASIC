@@ -11,10 +11,10 @@
 | Directed tests | 31/31 (`test_setl2.py` 8 + the first generation's 23 in `test.py`), lockstep model on every clock including every engine register |
 | Random co-sim | 80 seeds, about 11M clocks, 0 mismatches, all eight lanes, engines, tape and links (48 of them, 6.86M clocks, in the stress run: [STRESS.md](STRESS.md)) |
 | Stress | receiver clock-error sweeps; MIL-STD-1553 receiver improved from ±1.5 % to ±8.5 %; eight protocols at once on the 8-slot barrel ([STRESS.md](STRESS.md)) |
-| Formal | UART/SPI/I2C program proofs pass on the new lane RTL; unbounded barrel proof passes (records and tape); its 8-lane reachability witness is still open (stopped at depth 92) |
+| Formal | UART/SPI/I2C program proofs pass on the new lane RTL; unbounded barrel proof passes (records and tape); its 8-lane reachability witness is found at depth 107, so the proof is not vacuous |
 | Synthesis | `NFULL = 2`, hierarchy-first synthesis, configuration registers as clock-gated latches: 33.7k cells, 493k µm² before placement repair |
 | Name | the submission is **Splice**: top module `tt_um_dhruvauppaluri_splice` (2026-12-19) |
-| Physical | `src/config.json`: 512x64 record SRAM bottom left, 512x32 tape top right. **Routes**: zero detailed-routing violations, zero KLayout (CMOS5L deck) and zero-area DRC errors, LVS clean, no antenna violations, Tiny Tapeout precheck passed in CI; timing met at 48 MHz (setup +1.178 ns at the slow corner (1.08 V, 125 °C; +3.34 ns typical), hold +0.205 ns at the fast corner); 42.6k cells, 71 % utilization. What changed: [PHYSICAL.md](PHYSICAL.md) |
+| Physical | `src/config.json`: 512x64 record SRAM bottom left, 512x32 tape top right. **Routes**: zero detailed-routing violations, zero KLayout (CMOS5L deck) and zero-area DRC errors, LVS clean, one antenna violation ([PHYSICAL.md](PHYSICAL.md#other-open-items)), Tiny Tapeout precheck passed in CI; timing met at 48 MHz (setup +1.178 ns at the slow corner (1.08 V, 125 °C; +3.34 ns typical), hold +0.205 ns at the fast corner); 42.6k cells, 71 % utilization. What changed: [PHYSICAL.md](PHYSICAL.md) |
 | Gate level | 31 / 31 directed tests and all 67 protocol tests (48 library, 19 blind) on the routed netlist, in CI: CI `gl_test` and the three `gl_protocols` jobs |
 | CI | every push runs the RTL suites as parallel jobs, the golden model, sigrok, formal, docs and the GDS flow with gate-level jobs; the runs for the submitted commit are listed in [SUBMISSION.md](SUBMISSION.md) |
 | Demo | a browser playground on the model and a 94-second video ([README](../README.md)) |
@@ -113,7 +113,7 @@ more than five hours in CI and was stopped once the SRAM build was green.
 1. Bring-up: the RP2350 self-test and the learn demo on the demo board once silicon
    exists ([BRINGUP.md](BRINGUP.md)); an FPGA port first, on a board large enough for the
    whole design (eight lanes and 6 KB of memory).
-2. Formal: finish the barrel proof's 8-lane non-vacuity witness.
+2. Physical: clear the one antenna violation left in the routed layout.
 3. Blind trial: a round drawn only from line-code and timing protocols.
 
 ## Known limitations (Splice)
