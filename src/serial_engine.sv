@@ -33,7 +33,7 @@ module serial_engine #(
     output reg  [7:0] rd_data,
     input  wire [7:0] gpio_in,
     output reg  [7:0] assist_out,
-    output reg  [7:0] assist_oe
+    output wire [7:0] assist_oe
 );
 
 localparam integer RAM_AW = $clog2(RAM_BYTES);
@@ -75,6 +75,13 @@ wire se0_now   = (gpio_in[PIN_A] == 1'b0) && (gpio_in[PIN_B] == 1'b0);
 wire usb_line  = gpio_in[PIN_A];
 wire overlay_usb  = overlay_en || (tx_active && !rmii_en) || force_se0;
 wire overlay_rmii = rmii_en && (tx_active || overlay_en);
+// OE is a pure OR of overlay enables (not the TX datapath always @*).
+// That keeps uio_oe = cpu_oe | eng_oe a short cone after DIR, which the
+// post-P&R netlist otherwise folds through NAND2B + hold-delay cells.
+wire [7:0] usb_oe_mask  = overlay_usb
+    ? ((8'h01 << PIN_A) | (8'h01 << PIN_B)) : 8'h00;
+wire [7:0] rmii_oe_mask = overlay_rmii ? 8'b0001_1100 : 8'h00;
+assign assist_oe = usb_oe_mask | rmii_oe_mask;
 wire busy = tx_active || rx_active;
 wire [15:0] crc16_wire = crc[15:0] ^ 16'hFFFF;
 wire [31:0] crc32_wire = crc ^ 32'hFFFFFFFF;
@@ -139,10 +146,7 @@ end
 
 always @(*) begin
     assist_out = 8'h00;
-    assist_oe  = 8'h00;
     if (overlay_usb) begin
-        assist_oe[PIN_A] = 1'b1;
-        assist_oe[PIN_B] = 1'b1;
         if (force_se0 || (tx_active && (tx_phase == PH_EOP))) begin
             assist_out[PIN_A] = 1'b0;
             assist_out[PIN_B] = 1'b0;
@@ -152,9 +156,6 @@ always @(*) begin
         end
     end
     if (overlay_rmii) begin
-        assist_oe[2] = 1'b1;
-        assist_oe[3] = 1'b1;
-        assist_oe[4] = 1'b1;
         assist_out[2] = txd0;
         assist_out[3] = txd1;
         assist_out[4] = tx_en;

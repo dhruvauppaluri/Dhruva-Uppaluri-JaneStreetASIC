@@ -13,6 +13,9 @@ module pin_overlay (
 );
 
 assign gpio_out = (cpu_out & ~eng_oe) | (eng_out & eng_oe);
+// Engine overlay is off after reset (eng_oe = 0), so UART/SPI/I2C DIR/OUT
+// firmware owns all eight pins. OR (not mux) so a late engine OE cannot
+// hide a CPU DIR 0xFF on the GL netlist.
 assign gpio_oe  = cpu_oe | eng_oe;
 
 endmodule
